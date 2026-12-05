@@ -50,7 +50,7 @@ UNIT
 
 sudo systemctl daemon-reload
 sudo systemctl restart binance-bot
-if systemctl list-unit-files | grep -q '^binance-dashboard'; then sudo systemctl restart binance-dashboard; fi
+if [ -f /etc/systemd/system/binance-dashboard.service ]; then sudo systemctl restart binance-dashboard; echo "Painel reiniciado."; fi
 sleep 3
 echo
 sudo systemctl --no-pager --lines=0 status binance-bot | head -4 || true
