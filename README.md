@@ -126,3 +126,24 @@ journalctl -u binance-bot -f        # acompanhar
 - Modo e chaves ficam em `/etc/binance-bot.env` (permissão 600). Edite com `sudo nano /etc/binance-bot.env` e reinicie com `sudo systemctl restart binance-bot`.
 - O serviço sobe sozinho no boot e reinicia se cair. Para parar com segurança: `touch STOP` na pasta do robô.
 - Estado e logs: pasta `estado/`.
+
+## Painel web (acompanhar e administrar)
+
+Tela HTML com patrimônio, resultado, posição do preço na faixa, gráfico, ordens abertas, operações,
+log, screener e configurações, além dos botões: iniciar, reiniciar, **parada segura**, parar processo
+e reativar após parada.
+
+Instalação na VM (depois do `deploy/install.sh`):
+```bash
+cd ~/binance-grid-bot && git pull
+bash deploy/dashboard_install.sh      # pede uma senha para o painel
+```
+Acesso, do seu PC (o painel NÃO fica exposto na internet; só por túnel SSH):
+```powershell
+ssh -i $env:USERPROFILE\.ssh\oracle_bot -L 8080:localhost:8080 ubuntu@IP_DA_VM
+```
+e abra http://localhost:8080 no navegador.
+
+Segurança: escuta só em localhost, senha com hash PBKDF2, sessão HttpOnly/SameSite, proteção contra
+CSRF e DNS rebinding, limite de tentativas de login. O painel **não** altera chaves de API nem o modo
+(paper/testnet/live) — isso continua sendo feito por SSH em `/etc/binance-bot.env`.

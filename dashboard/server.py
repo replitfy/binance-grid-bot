@@ -1,0 +1,524 @@
+#!/usr/bin/env python3
+"""Painel web (HTML) para acompanhar e administrar o robô de grid.
+
+Segurança:
+  * escuta só em 127.0.0.1 (acesse por túnel SSH; nenhuma porta nova é aberta);
+  * exige senha (guardada como hash PBKDF2), sessão por cookie HttpOnly/SameSite=Strict;
+  * só aceita requisições cujo cabeçalho Host seja localhost (defesa contra DNS rebinding);
+  * ações (POST) exigem cabeçalho X-Requested-With (defesa contra CSRF);
+  * NÃO mexe em chaves de API nem troca o modo (paper/testnet/live): isso é feito por SSH, de propósito.
+
+Uso:
+  DASHBOARD_PASSWORD_HASH=... python dashboard/server.py --port 8080
+  DASH_PW='minha senha' python dashboard/server.py --hash-password-env   # gera o hash
+"""
+import argparse
+import csv
+import getpass
+import hashlib
+import hmac
+import json
+import math
+import os
+import secrets
+import subprocess
+import sys
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, urlparse
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+BOT_DIR = os.path.dirname(HERE)
+sys.path.insert(0, BOT_DIR)
+from binance_api import PUBLIC_DATA_URL, BinanceAPI  # noqa: E402
+
+ESTADO = os.path.join(BOT_DIR, "estado")
+CONFIG = os.path.join(BOT_DIR, "config.json")
+SCREENER_CSV = os.path.join(BOT_DIR, "resultados", "screener.csv")
+STOP_FILE = os.path.join(BOT_DIR, "STOP")
+SERVICE = "binance-bot"
+SESSION_TTL = 12 * 3600
+STATIC = {"/": ("index.html", "text/html; charset=utf-8"),
+          "/app.js": ("app.js", "application/javascript; charset=utf-8"),
+          "/style.css": ("style.css", "text/css; charset=utf-8")}
+
+# parâmetros editáveis pela tela: (tipo, mínimo, máximo, descrição)
+EDITABLE = {
+    "grid_step_pct": ("float", 0.3, 5.0, "Espaçamento desejado entre níveis (%)"),
+    "min_levels": ("int", 2, 30, "Mínimo de níveis do grid"),
+    "max_levels": ("int", 4, 60, "Máximo de níveis do grid"),
+    "min_range_pct": ("float", 1, 20, "Largura mínima da faixa (%)"),
+    "max_range_pct": ("float", 3, 40, "Largura máxima da faixa (%)"),
+    "range_lookback_hours": ("int", 12, 336, "Horas de histórico para definir a faixa"),
+    "trend_filter": ("bool", None, None, "Filtro de tendência (não opera em queda)"),
+    "trend_ema_hours": ("int", 12, 336, "Média móvel (EMA) do filtro, em horas"),
+    "max_drop_24h_pct": ("float", 1, 30, "Queda máxima em 24h para operar (%)"),
+    "stop_loss_pct": ("float", 1, 30, "Stop-loss abaixo da faixa (%)"),
+    "max_drawdown_pct": ("float", 3, 50, "Perda máxima do capital (%) antes de desligar"),
+    "pause_after_stop_hours": ("int", 0, 168, "Pausa após stop-loss (horas)"),
+    "out_of_range_hours": ("int", 1, 72, "Horas acima da faixa antes de recentrar"),
+    "report_every_minutes": ("int", 1, 240, "Resumo no log a cada (minutos)"),
+    "fee_paid_in_bnb": ("bool", None, None, "Taxas pagas em BNB (desconto 25%)"),
+}
+
+SESSIONS = {}
+SESS_LOCK = threading.Lock()
+FAILS = []
+PRICE_CACHE = {}
+SCREENER_PROC = {"p": None, "started": None}
+
+
+# ----------------------------------------------------------------- senha
+def hash_password(pw, iterations=200_000):
+    salt = secrets.token_hex(16)
+    h = hashlib.pbkdf2_hmac("sha256", pw.encode(), bytes.fromhex(salt), iterations).hex()
+    return f"pbkdf2:{iterations}:{salt}:{h}"
+
+
+def verify_password(pw, stored):
+    try:
+        scheme, iters, salt, h = stored.split(":")
+        if scheme != "pbkdf2":
+            return False
+        calc = hashlib.pbkdf2_hmac("sha256", pw.encode(), bytes.fromhex(salt), int(iters)).hex()
+        return hmac.compare_digest(calc, h)
+    except (ValueError, TypeError):
+        return False
+
+
+# ------------------------------------------------------------ utilidades
+def read_json(path):
+    with open(path, encoding="utf-8") as f:
+        return json.load(f)
+
+
+def write_json_atomic(path, data):
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(data, f, indent=1, ensure_ascii=False)
+    os.replace(tmp, path)
+
+
+def list_states():
+    out = []
+    if not os.path.isdir(ESTADO):
+        return out
+    for name in os.listdir(ESTADO):
+        if not name.endswith(".json") or "_" not in name or name.startswith("replay_"):
+            continue
+        path = os.path.join(ESTADO, name)
+        try:
+            out.append((name[:-5], read_json(path), os.path.getmtime(path)))
+        except (OSError, ValueError):
+            continue
+    out.sort(key=lambda x: -x[2])
+    return out
+
+
+def find_state(key):
+    for k, st, mt in list_states():
+        if k == key:
+            return k, st, mt
+    return None
+
+
+def get_price(symbol):
+    now = time.time()
+    c = PRICE_CACHE.get(symbol)
+    if c and now - c[0] < 5:
+        return c[1]
+    try:
+        p = BinanceAPI(PUBLIC_DATA_URL, timeout=4).price(symbol)
+    except Exception:
+        return None
+    PRICE_CACHE[symbol] = (now, p)
+    return p
+
+
+def service_info():
+    try:
+        r = subprocess.run(["systemctl", "show", SERVICE, "-p",
+                            "LoadState,ActiveState,SubState,MainPID,ActiveEnterTimestamp,NRestarts"],
+                           capture_output=True, text=True, timeout=5)
+    except (FileNotFoundError, subprocess.TimeoutExpired):
+        return {"available": False}
+    props = dict(line.split("=", 1) for line in r.stdout.splitlines() if "=" in line)
+    info = {"available": True, "load_state": props.get("LoadState"),
+            "active_state": props.get("ActiveState"), "sub_state": props.get("SubState"),
+            "since": props.get("ActiveEnterTimestamp"), "restarts": props.get("NRestarts"),
+            "pid": int(props.get("MainPID") or 0), "mode": None, "symbol": None}
+    if info["pid"]:
+        try:
+            with open(f"/proc/{info['pid']}/cmdline", "rb") as f:
+                parts = f.read().decode(errors="replace").split("\0")
+            for i, a in enumerate(parts):
+                if a == "--mode" and i + 1 < len(parts):
+                    info["mode"] = parts[i + 1]
+                if a == "--symbol" and i + 1 < len(parts):
+                    info["symbol"] = parts[i + 1]
+        except OSError:
+            pass
+    return info
+
+
+def load_config():
+    return read_json(CONFIG)
+
+
+def tail_csv(path, n):
+    if not os.path.exists(path):
+        return []
+    with open(path, encoding="utf-8", newline="") as f:
+        rows = list(csv.DictReader(f))
+    return rows[-n:]
+
+
+# --------------------------------------------------------------- detalhe
+def build_detail(key, st, cfg):
+    sym = st["symbol"]
+    price = get_price(sym)
+    live = price is not None
+    if price is None:
+        price = st.get("last_price") or 0.0
+    equity = st["usdt"] + st["base"] * price
+    cap = st["capital"] or 1
+    n, lo, hi = st.get("n", 0), st.get("lo", 0), st.get("hi", 0)
+    step = ((hi / lo) ** (1 / n) - 1) * 100 if n and lo else 0
+    sl = cfg.get("stop_loss_pct", 5)
+    orders = [{"level": int(k), **{x: v[x] for x in ("side", "price", "qty", "status")}}
+              for k, v in st.get("orders", {}).items()]
+    orders.sort(key=lambda o: -o["price"])
+    return {
+        "key": key, "mode": st.get("mode"), "symbol": sym, "price": price, "price_live": live,
+        "capital": st["capital"], "equity": equity, "pnl": equity - st["capital"],
+        "pnl_pct": (equity / cap - 1) * 100, "usdt": st["usdt"], "base": st["base"],
+        "base_value": st["base"] * price, "cycles": st["cycles"], "grid_profit": st["grid_profit"],
+        "fees": st["fees"], "grids_built": st["grids_built"], "stoplosses": st["stoplosses"],
+        "grid_active": st["grid_active"], "stopped": st["stopped"], "stop_reason": st.get("stop_reason"),
+        "lo": lo, "hi": hi, "n": n, "per": st.get("per", 0), "step_pct": step,
+        "stop_price": lo * (1 - sl / 100) if lo else 0,
+        "paused_until": st.get("paused_until"), "out_since": st.get("out_since"),
+        "last_seen": st.get("last_seen"),
+        "drawdown_pct": max(0.0, (1 - equity / cap) * 100),
+        "drawdown_limit_pct": cfg.get("max_drawdown_pct", 15),
+        "orders": orders,
+    }
+
+
+def build_status(key):
+    cfg = load_config()
+    states = list_states()
+    chosen = None
+    if key:
+        chosen = next((s for s in states if s[0] == key), None)
+    if chosen is None:
+        chosen = next((s for s in states if s[1].get("grid_active") and not s[1].get("stopped")), None) \
+            or (states[0] if states else None)
+    return {
+        "server_time": time.time(),
+        "service": service_info(),
+        "stop_file": os.path.exists(STOP_FILE),
+        "states": [{"key": k, "mode": st.get("mode"), "symbol": st["symbol"], "stopped": st["stopped"],
+                    "grid_active": st["grid_active"], "mtime": mt} for k, st, mt in states],
+        "selected": chosen[0] if chosen else None,
+        "detail": build_detail(chosen[0], chosen[1], cfg) if chosen else None,
+    }
+
+
+def get_log(key, n):
+    n = max(20, min(n, 400))
+    try:
+        r = subprocess.run(["journalctl", "-u", SERVICE, "-n", str(n), "--no-pager", "-o", "short-iso"],
+                           capture_output=True, text=True, timeout=8)
+        lines = [ln for ln in r.stdout.splitlines() if not ln.startswith("-- ")]
+        if r.returncode == 0 and lines:
+            return lines
+    except (FileNotFoundError, subprocess.TimeoutExpired):
+        pass
+    if key:
+        path = os.path.join(ESTADO, key + ".log")
+        if os.path.exists(path):
+            with open(path, encoding="utf-8", errors="replace") as f:
+                return f.read().splitlines()[-n:]
+    return []
+
+
+def get_equity(key):
+    rows = tail_csv(os.path.join(ESTADO, key + "_equity.csv"), 5000)
+    step = max(1, len(rows) // 600)
+    rows = rows[::step] + ([rows[-1]] if rows and (len(rows) - 1) % step else [])
+    return [{"t": r["quando"], "equity": float(r["patrimonio"]), "price": float(r["preco"])} for r in rows]
+
+
+def get_screener():
+    rows = []
+    mtime = None
+    if os.path.exists(SCREENER_CSV):
+        mtime = os.path.getmtime(SCREENER_CSV)
+        with open(SCREENER_CSV, encoding="utf-8", newline="") as f:
+            rows = list(csv.DictReader(f))
+    p = SCREENER_PROC["p"]
+    return {"rows": rows, "updated": mtime, "running": bool(p and p.poll() is None)}
+
+
+# ----------------------------------------------------------------- config
+def validate_config(changes):
+    cfg = load_config()
+    new = {}
+    for k, v in changes.items():
+        if k not in EDITABLE:
+            raise ValueError(f"parâmetro não editável: {k}")
+        typ, lo, hi, _ = EDITABLE[k]
+        if typ == "bool":
+            if not isinstance(v, bool):
+                raise ValueError(f"{k}: precisa ser verdadeiro/falso")
+        elif typ == "int":
+            if isinstance(v, bool) or not isinstance(v, int):
+                raise ValueError(f"{k}: precisa ser inteiro")
+        else:
+            if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v):
+                raise ValueError(f"{k}: precisa ser número")
+        if typ != "bool" and not (lo <= v <= hi):
+            raise ValueError(f"{k}: deve estar entre {lo} e {hi}")
+        new[k] = v
+    merged = {**cfg, **new}
+    if merged["min_levels"] > merged["max_levels"]:
+        raise ValueError("min_levels não pode ser maior que max_levels")
+    if merged["min_range_pct"] >= merged["max_range_pct"]:
+        raise ValueError("min_range_pct deve ser menor que max_range_pct")
+    return merged
+
+
+# ------------------------------------------------------------------ ações
+def sudo_systemctl(verb):
+    try:
+        r = subprocess.run(["sudo", "-n", "systemctl", verb, SERVICE],
+                           capture_output=True, text=True, timeout=30)
+    except (FileNotFoundError, subprocess.TimeoutExpired) as e:
+        return False, f"não foi possível executar systemctl ({e})"
+    if r.returncode != 0:
+        return False, (r.stderr or r.stdout).strip() or "falhou (rode deploy/dashboard_install.sh)"
+    return True, ""
+
+
+def do_action(body):
+    act = body.get("action")
+    svc = service_info()
+    running = svc.get("active_state") in ("active", "activating")
+    if act == "stop":
+        if not running:
+            return False, "O serviço não está rodando; não há nada para parar."
+        open(STOP_FILE, "w").close()
+        return True, ("Parada segura solicitada. O robô cancela as ordens, vende a posição e encerra "
+                      "no próximo ciclo (até ~20 s; se estiver aguardando moeda apta, use 'Parar processo').")
+    if act == "cancel_stop":
+        if os.path.exists(STOP_FILE):
+            os.remove(STOP_FILE)
+        return True, "Arquivo STOP removido."
+    if act in ("start", "restart", "stop_service"):
+        if act != "stop_service" and os.path.exists(STOP_FILE):
+            return False, "Existe uma parada pendente (STOP). Cancele-a antes de iniciar."
+        ok, msg = sudo_systemctl({"start": "start", "restart": "restart", "stop_service": "stop"}[act])
+        return ok, msg or {"start": "Serviço iniciado.", "restart": "Serviço reiniciado.",
+                           "stop_service": "Processo parado. Ordens abertas continuam na corretora."}[act]
+    if act == "reset":
+        if running:
+            return False, "Pare o serviço antes de reativar."
+        if body.get("confirm") is not True:
+            return False, "Confirmação necessária."
+        found = find_state(body.get("key", ""))
+        if not found:
+            return False, "Estado não encontrado."
+        key, st, _ = found
+        if st["grid_active"] or st.get("orders"):
+            return False, "Há ordens abertas neste estado; não é seguro reativar."
+        price = get_price(st["symbol"]) or st.get("last_price") or 0
+        eq = st["usdt"] + st["base"] * price
+        if st.get("stop_reason") == "drawdown máximo":
+            st["capital"] = round(eq, 2)
+        st.update(stopped=False, stop_reason=None, paused_until=None)
+        write_json_atomic(os.path.join(ESTADO, key + ".json"), st)
+        if os.path.exists(STOP_FILE):
+            os.remove(STOP_FILE)
+        return True, f"Robô reativado (capital de referência ${st['capital']:.2f}). Agora inicie o serviço."
+    if act == "run_screener":
+        p = SCREENER_PROC["p"]
+        if p and p.poll() is None:
+            return False, "O screener já está rodando."
+        SCREENER_PROC["p"] = subprocess.Popen([sys.executable, os.path.join(BOT_DIR, "screener.py")],
+                                              cwd=BOT_DIR, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        SCREENER_PROC["started"] = time.time()
+        return True, "Screener iniciado (leva ~1 minuto). Atualize a aba Screener."
+    return False, "Ação desconhecida."
+
+
+# ------------------------------------------------------------------ HTTP
+class Handler(BaseHTTPRequestHandler):
+    server_version = "GridDash"
+
+    def log_message(self, *a):
+        pass
+
+    # --- helpers
+    def _send(self, code, body, ctype="application/json; charset=utf-8", extra=None):
+        data = body if isinstance(body, bytes) else json.dumps(body, ensure_ascii=False).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("X-Frame-Options", "DENY")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("Content-Security-Policy",
+                         "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; "
+                         "img-src 'self' data:; form-action 'self'; frame-ancestors 'none'")
+        for k, v in (extra or {}).items():
+            self.send_header(k, v)
+        self.end_headers()
+        self.wfile.write(data)
+
+    def _err(self, code, msg):
+        self._send(code, {"error": msg})
+
+    def _host_ok(self):
+        return (self.headers.get("Host") or "").lower() in self.server.allowed_hosts
+
+    def _session(self):
+        for part in (self.headers.get("Cookie") or "").split(";"):
+            k, _, v = part.strip().partition("=")
+            if k == "sid":
+                with SESS_LOCK:
+                    exp = SESSIONS.get(v)
+                    if exp and exp > time.time():
+                        return v
+                    SESSIONS.pop(v, None)
+        return None
+
+    # --- GET
+    def do_GET(self):
+        if not self._host_ok():
+            return self._err(403, "host não permitido")
+        url = urlparse(self.path)
+        if url.path in STATIC:
+            fname, ctype = STATIC[url.path]
+            with open(os.path.join(HERE, fname), "rb") as f:
+                return self._send(200, f.read(), ctype)
+        if not url.path.startswith("/api/"):
+            return self._err(404, "não encontrado")
+        if not self._session():
+            return self._err(401, "não autenticado")
+        qs = parse_qs(url.query)
+        key = (qs.get("key") or [""])[0]
+        try:
+            if url.path == "/api/status":
+                return self._send(200, build_status(key))
+            if url.path == "/api/log":
+                n = int((qs.get("n") or ["120"])[0])
+                return self._send(200, {"lines": get_log(key if find_state(key) else "", n)})
+            if url.path in ("/api/trades", "/api/equity"):
+                if not find_state(key):
+                    return self._err(404, "estado não encontrado")
+                if url.path == "/api/equity":
+                    return self._send(200, {"points": get_equity(key)})
+                rows = tail_csv(os.path.join(ESTADO, key + "_trades.csv"), 100)
+                return self._send(200, {"rows": rows[::-1]})
+            if url.path == "/api/screener":
+                return self._send(200, get_screener())
+            if url.path == "/api/config":
+                cfg = load_config()
+                return self._send(200, {"values": {k: cfg.get(k) for k in EDITABLE},
+                                        "meta": {k: {"type": t, "min": lo, "max": hi, "label": d}
+                                                 for k, (t, lo, hi, d) in EDITABLE.items()},
+                                        "capital_usdt": cfg.get("capital_usdt")})
+        except (ValueError, OSError, KeyError) as e:
+            return self._err(500, f"erro interno: {e}")
+        return self._err(404, "não encontrado")
+
+    # --- POST
+    def do_POST(self):
+        if not self._host_ok():
+            return self._err(403, "host não permitido")
+        if self.headers.get("X-Requested-With") != "dashboard" or \
+                "application/json" not in (self.headers.get("Content-Type") or ""):
+            return self._err(403, "requisição inválida")
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+            if length > 65536:
+                return self._err(413, "corpo grande demais")
+            body = json.loads(self.rfile.read(length) or b"{}")
+            if not isinstance(body, dict):
+                raise ValueError
+        except ValueError:
+            return self._err(400, "JSON inválido")
+        path = urlparse(self.path).path
+
+        if path == "/api/login":
+            now = time.time()
+            FAILS[:] = [t for t in FAILS if now - t < 60]
+            if len(FAILS) >= 5:
+                return self._err(429, "muitas tentativas; espere 1 minuto")
+            if not verify_password(str(body.get("password", "")), self.server.pw_hash):
+                FAILS.append(now)
+                time.sleep(1)
+                return self._err(401, "senha incorreta")
+            sid = secrets.token_urlsafe(32)
+            with SESS_LOCK:
+                SESSIONS[sid] = now + SESSION_TTL
+            return self._send(200, {"ok": True}, extra={
+                "Set-Cookie": f"sid={sid}; HttpOnly; SameSite=Strict; Path=/; Max-Age={SESSION_TTL}"})
+
+        sid = self._session()
+        if not sid:
+            return self._err(401, "não autenticado")
+        if path == "/api/logout":
+            with SESS_LOCK:
+                SESSIONS.pop(sid, None)
+            return self._send(200, {"ok": True}, extra={"Set-Cookie": "sid=; Max-Age=0; Path=/"})
+        if path == "/api/action":
+            ok, msg = do_action(body)
+            return self._send(200 if ok else 400, {"ok": ok, "message": msg} if ok else {"error": msg})
+        if path == "/api/config":
+            try:
+                merged = validate_config(body.get("changes") or {})
+            except ValueError as e:
+                return self._err(400, str(e))
+            write_json_atomic(CONFIG, merged)
+            return self._send(200, {"ok": True, "message": "Configuração salva. Vale após reiniciar o serviço."})
+        return self._err(404, "não encontrado")
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--host", default="127.0.0.1")
+    ap.add_argument("--port", type=int, default=8080)
+    ap.add_argument("--allow-host", action="append", default=[],
+                    help="Host extra aceito no cabeçalho (ex.: meu.dominio:8080)")
+    ap.add_argument("--hash-password", action="store_true", help="pergunta uma senha e imprime o hash")
+    ap.add_argument("--hash-password-env", action="store_true", help="lê a senha de DASH_PW e imprime o hash")
+    args = ap.parse_args()
+    if args.hash_password:
+        print(hash_password(getpass.getpass("Senha: ")))
+        return
+    if args.hash_password_env:
+        print(hash_password(os.environ["DASH_PW"]))
+        return
+    pw_hash = os.environ.get("DASHBOARD_PASSWORD_HASH", "")
+    if pw_hash.count(":") != 3:
+        sys.exit("Defina DASHBOARD_PASSWORD_HASH (gere com --hash-password).")
+    srv = ThreadingHTTPServer((args.host, args.port), Handler)
+    srv.daemon_threads = True
+    srv.pw_hash = pw_hash
+    srv.allowed_hosts = {f"localhost:{args.port}", f"127.0.0.1:{args.port}", f"[::1]:{args.port}",
+                         *[h.lower() for h in args.allow_host]}
+    if args.host not in ("127.0.0.1", "localhost", "::1"):
+        print("AVISO: painel exposto fora de localhost. Use HTTPS/túnel; não exponha na internet.", flush=True)
+    print(f"Painel em http://localhost:{args.port}  (escutando em {args.host})", flush=True)
+    try:
+        srv.serve_forever()
+    except KeyboardInterrupt:
+        pass
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Painel do Robô de Grid</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+
+<div id="login" class="hidden">
+  <form id="login-form" class="login-box">
+    <h1>Robô de Grid</h1>
+    <p class="muted">Painel de controle</p>
+    <input id="pw" type="password" placeholder="Senha" autocomplete="current-password" autofocus>
+    <button type="submit" class="btn primary">Entrar</button>
+    <div id="login-err" class="err"></div>
+  </form>
+</div>
+
+<div id="app" class="hidden">
+  <header>
+    <div class="title">
+      <h1>Robô de Grid</h1>
+      <span id="svc-badge" class="badge">…</span>
+      <span id="mode-badge" class="badge">…</span>
+    </div>
+    <div class="head-right">
+      <select id="bot-select" title="Estado do robô"></select>
+      <span id="updated" class="muted"></span>
+      <button id="logout" class="btn small">Sair</button>
+    </div>
+  </header>
+
+  <div id="banner" class="banner hidden"></div>
+
+  <section class="controls">
+    <button class="btn" data-act="start">▶ Iniciar</button>
+    <button class="btn" data-act="restart">↻ Reiniciar</button>
+    <button class="btn danger" data-act="stop">■ Parada segura</button>
+    <button class="btn" data-act="cancel_stop">Cancelar parada</button>
+    <button class="btn" data-act="reset">Reativar após parada</button>
+    <button class="btn warn" data-act="stop_service">Parar processo</button>
+  </section>
+
+  <section class="cards">
+    <div class="card"><div class="lbl">Patrimônio</div><div class="val" id="c-equity">–</div><div class="sub" id="c-equity-sub"></div></div>
+    <div class="card"><div class="lbl">Resultado</div><div class="val" id="c-pnl">–</div><div class="sub" id="c-pnl-sub"></div></div>
+    <div class="card"><div class="lbl">Lucro dos ciclos</div><div class="val" id="c-grid">–</div><div class="sub" id="c-cycles"></div></div>
+    <div class="card"><div class="lbl">Taxas pagas</div><div class="val" id="c-fees">–</div><div class="sub" id="c-fees-sub"></div></div>
+    <div class="card"><div class="lbl">Queda do capital</div><div class="val" id="c-dd">–</div>
+      <div class="bar"><div id="dd-bar"></div></div><div class="sub" id="c-dd-sub"></div></div>
+    <div class="card"><div class="lbl">Posição</div><div class="val" id="c-pos">–</div><div class="sub" id="c-pos-sub"></div></div>
+  </section>
+
+  <section class="panel">
+    <h2>Preço na faixa do grid <span id="g-symbol" class="muted"></span></h2>
+    <div class="gauge" id="gauge">
+      <div class="g-stop" id="g-stop"></div>
+      <div class="g-range" id="g-range"></div>
+      <div class="g-price" id="g-price"></div>
+    </div>
+    <div class="g-labels"><span id="g-lo"></span><span id="g-now"></span><span id="g-hi"></span></div>
+    <div id="g-info" class="muted"></div>
+  </section>
+
+  <section class="panel">
+    <h2>Patrimônio ao longo do tempo</h2>
+    <canvas id="chart" height="220"></canvas>
+    <div id="chart-empty" class="muted hidden">Ainda sem dados. O gráfico começa quando o robô monta o primeiro grid.</div>
+  </section>
+
+  <section class="panel">
+    <nav class="tabs">
+      <button data-tab="orders" class="active">Ordens abertas</button>
+      <button data-tab="trades">Operações</button>
+      <button data-tab="log">Log</button>
+      <button data-tab="screener">Screener</button>
+      <button data-tab="config">Configurações</button>
+    </nav>
+    <div id="tab-orders" class="tabc"></div>
+    <div id="tab-trades" class="tabc hidden"></div>
+    <div id="tab-log" class="tabc hidden"></div>
+    <div id="tab-screener" class="tabc hidden"></div>
+    <div id="tab-config" class="tabc hidden"></div>
+  </section>
+
+  <footer class="muted">Modo, moeda e chaves de API só mudam por SSH (<code>/etc/binance-bot.env</code>), de propósito.</footer>
+</div>
+
+<div id="toast"></div>
+<script src="/app.js"></script>
+</body>
+</html>

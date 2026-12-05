@@ -250,10 +250,11 @@ class GridBot:
         self.state_path = os.path.join(d, f"{mode}_{symbol}.json")
         self.trades_path = os.path.join(d, f"{mode}_{symbol}_trades.csv")
         self.log_path = os.path.join(d, f"{mode}_{symbol}.log")
+        self.equity_path = os.path.join(d, f"{mode}_{symbol}_equity.csv")
         self.last_report = 0
         self.last_wait_log = 0
         if mode == "replay":
-            for p in (self.state_path, self.trades_path, self.log_path):
+            for p in (self.state_path, self.trades_path, self.log_path, self.equity_path):
                 if os.path.exists(p):
                     os.remove(p)
         self.st = self._load()
@@ -308,6 +309,7 @@ class GridBot:
         price = self.ex.refresh()
         now = self.ex.now()
         st = self.st
+        st["last_price"], st["last_seen"] = price, now
         if os.path.exists(STOP_FILE) and self.mode != "replay":
             self.log("Arquivo STOP encontrado: cancelando ordens e vendendo a posição do robô.")
             self.liquidate(price, "STOP manual")
@@ -534,6 +536,12 @@ class GridBot:
     def report(self, price):
         st = self.st
         eq = self.equity(price)
+        new = not os.path.exists(self.equity_path)
+        with open(self.equity_path, "a", newline="", encoding="utf-8") as f:
+            if new:
+                f.write("quando,patrimonio,preco\n")
+            ts = datetime.datetime.fromtimestamp(self.ex.now()).isoformat(timespec="seconds")
+            f.write(f"{ts},{eq:.4f},{price:.8g}\n")
         pnl = eq - st["capital"]
         self.log(f"RESUMO {self.symbol} preço {price:.6g} | patrimônio ${eq:.2f} ({pnl:+.2f} / {pnl / st['capital'] * 100:+.2f}%) | "
                  f"ciclos {st['cycles']} lucro grid ${st['grid_profit']:.2f} | taxas ${st['fees']:.2f} | "
