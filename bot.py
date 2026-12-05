@@ -541,18 +541,50 @@ class GridBot:
 
 
 # ======================================================================= main
-def pick_auto_symbol():
-    path = os.path.join(HERE, "resultados", "screener.csv")
-    if not os.path.exists(path):
-        sys.exit("Rode primeiro: python screener.py")
-    with open(path, encoding="utf-8") as f:
-        rows = list(csv.DictReader(f))
-    ok = [r for r in rows if r["can_start_now"] == "True" and r["hit_max_dd"] == "False"]
-    if not ok:
-        sys.exit("Nenhuma moeda do screener está apta agora (mercado em queda). Melhor esperar.")
-    ok.sort(key=lambda r: float(r["grid_ret_pct"]), reverse=True)
-    print(f"Moeda escolhida pelo screener: {ok[0]['symbol']} (backtest {ok[0]['grid_ret_pct']}%)")
-    return ok[0]["symbol"]
+def active_state_symbol(mode):
+    """Se já existe um grid ativo neste modo, continua nele (nunca abandona ordens abertas)."""
+    d = os.path.join(HERE, "estado")
+    if not os.path.isdir(d):
+        return None
+    for name in sorted(os.listdir(d)):
+        if name.startswith(mode + "_") and name.endswith(".json"):
+            try:
+                with open(os.path.join(d, name), encoding="utf-8") as f:
+                    st = json.load(f)
+            except (OSError, ValueError):
+                continue
+            if st.get("grid_active") and not st.get("stopped"):
+                return st["symbol"]
+    return None
+
+
+def pick_auto_symbol(mode):
+    """Escolhe a melhor moeda apta agora. Se não houver, ESPERA 1h e roda o screener de novo."""
+    import subprocess
+    sym = active_state_symbol(mode)
+    if sym:
+        print(f"Retomando grid ativo em {sym}.", flush=True)
+        return sym
+    while True:
+        print("Rodando o screener nas 100 moedas de maior volume...", flush=True)
+        try:
+            subprocess.run([sys.executable, os.path.join(HERE, "screener.py")],
+                           check=True, timeout=600, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except Exception as e:
+            print(f"Screener falhou ({e}); tento de novo em 1h.", flush=True)
+        path = os.path.join(HERE, "resultados", "screener.csv")
+        if os.path.exists(path):
+            with open(path, encoding="utf-8") as f:
+                rows = list(csv.DictReader(f))
+            ok = [r for r in rows if r["can_start_now"] == "True" and r["hit_max_dd"] == "False"]
+            if ok:
+                ok.sort(key=lambda r: float(r["grid_ret_pct"]), reverse=True)
+                print(f"Moeda escolhida pelo screener: {ok[0]['symbol']} (backtest {ok[0]['grid_ret_pct']}%)", flush=True)
+                return ok[0]["symbol"]
+        print("Nenhuma moeda apta agora (mercado em queda). Nova checagem em 1 hora.", flush=True)
+        if os.path.exists(STOP_FILE):
+            sys.exit("Arquivo STOP encontrado; encerrando sem operar.")
+        time.sleep(3600)
 
 
 def preflight_live(api, cfg, mode):
@@ -582,7 +614,12 @@ def main():
     cfg = load_config()
     if args.capital:
         cfg["capital_usdt"] = args.capital
-    symbol = pick_auto_symbol() if args.symbol == "auto" else args.symbol.upper()
+    if args.symbol == "auto":
+        symbol = active_state_symbol(args.mode) if args.status else pick_auto_symbol(args.mode)
+        if not symbol:
+            sys.exit("Sem grid ativo neste modo.")
+    else:
+        symbol = args.symbol.upper()
 
     if args.status:
         p = os.path.join(HERE, "estado", f"{args.mode}_{symbol}.json")
