@@ -94,3 +94,22 @@ python3 bot.py --mode live --symbol SOLUSDT --confirm-live
 - **Sobra "poeira":** frações menores que o lote mínimo da Binance não podem ser vendidas;
   ficam centavos parados na conta.
 - **Impostos:** ganhos com cripto devem ser declarados. Verifique as regras atuais da Receita.
+
+## Instalação no Windows
+
+1. Instale o Python 3.10+ em https://www.python.org/downloads/ (marque **"Add python.exe to PATH"**) e o Git em https://git-scm.com/download/win
+2. No PowerShell:
+```powershell
+git clone https://github.com/replitfy/binance-grid-bot
+cd binance-grid-bot
+pip install -r requirements.txt
+python bot.py --mode paper --symbol auto
+```
+3. Chaves de API (só valem na janela atual do PowerShell):
+```powershell
+$env:BINANCE_TESTNET_API_KEY="..."; $env:BINANCE_TESTNET_API_SECRET="..."
+python bot.py --mode testnet --symbol SOLUSDT
+```
+4. Parar com segurança: `New-Item STOP -ItemType File` (apague com `Remove-Item STOP` antes de reiniciar).
+5. Para o robô não parar: desative suspensão em Configurações > Sistema > Energia e deixe a janela aberta.
+6. Na chave de API, restrinja ao IP **público** da sua internet, não ao 192.168.x.x.

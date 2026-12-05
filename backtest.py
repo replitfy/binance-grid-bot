@@ -4,6 +4,12 @@ Uso:
     python backtest.py SOLUSDT            # backtest dos últimos ~41 dias (velas de 1h)
     python backtest.py SOLUSDT --days 30
 """
+import sys as _sys
+for _s in (_sys.stdout, _sys.stderr):
+    try:
+        _s.reconfigure(encoding="utf-8")
+    except Exception:
+        pass
 import argparse
 import datetime
 import json
@@ -14,7 +20,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 
 
 def load_config(path=None):
-    with open(path or os.path.join(HERE, "config.json")) as f:
+    with open(path or os.path.join(HERE, "config.json"), encoding="utf-8") as f:
         return json.load(f)
 
 

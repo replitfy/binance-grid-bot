@@ -5,6 +5,12 @@ Uso:
     python screener.py            # gera resultados/screener.csv e mostra o top 15
     python screener.py --top 50
 """
+import sys as _sys
+for _s in (_sys.stdout, _sys.stderr):
+    try:
+        _s.reconfigure(encoding="utf-8")
+    except Exception:
+        pass
 import argparse
 import csv
 import os
@@ -79,7 +85,7 @@ def main():
     out_dir = os.path.join(HERE, "resultados")
     os.makedirs(out_dir, exist_ok=True)
     path = os.path.join(out_dir, "screener.csv")
-    with open(path, "w", newline="") as f:
+    with open(path, "w", newline="", encoding="utf-8") as f:
         w = csv.DictWriter(f, fieldnames=list(rows[0].keys()))
         w.writeheader()
         w.writerows(rows)

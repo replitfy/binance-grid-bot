@@ -17,6 +17,12 @@ Para PARAR com segurança (cancela ordens e vende a moeda que o robô comprou):
   crie um arquivo chamado STOP na pasta do robô  (ex.: `touch STOP`)
 Ctrl+C só encerra o processo: as ordens ficam abertas e o robô retoma de onde parou.
 """
+import sys as _sys
+for _s in (_sys.stdout, _sys.stderr):
+    try:
+        _s.reconfigure(encoding="utf-8")
+    except Exception:
+        pass
 import argparse
 import csv
 import datetime
@@ -255,7 +261,7 @@ class GridBot:
     # ---------------------------------------------------------------- estado
     def _load(self):
         if os.path.exists(self.state_path):
-            with open(self.state_path) as f:
+            with open(self.state_path, encoding="utf-8") as f:
                 st = json.load(f)
             if "paper_exchange" in st and isinstance(self.ex, PaperExchange):
                 self.ex.load(st["paper_exchange"])
@@ -273,7 +279,7 @@ class GridBot:
         if isinstance(self.ex, PaperExchange):
             self.st["paper_exchange"] = self.ex.dump()
         tmp = self.state_path + ".tmp"
-        with open(tmp, "w") as f:
+        with open(tmp, "w", encoding="utf-8") as f:
             json.dump(self.st, f, indent=1)
         os.replace(tmp, self.state_path)
 
@@ -282,12 +288,12 @@ class GridBot:
         line = f"[{ts}] {msg}"
         if not self.quiet:
             print(line, flush=True)
-        with open(self.log_path, "a") as f:
+        with open(self.log_path, "a", encoding="utf-8") as f:
             f.write(line + "\n")
 
     def trade_log(self, side, level, price, qty, quote, note=""):
         new = not os.path.exists(self.trades_path)
-        with open(self.trades_path, "a", newline="") as f:
+        with open(self.trades_path, "a", newline="", encoding="utf-8") as f:
             w = csv.writer(f)
             if new:
                 w.writerow(["quando", "lado", "nivel", "preco", "qtd", "usdt", "obs"])
@@ -539,7 +545,7 @@ def pick_auto_symbol():
     path = os.path.join(HERE, "resultados", "screener.csv")
     if not os.path.exists(path):
         sys.exit("Rode primeiro: python screener.py")
-    with open(path) as f:
+    with open(path, encoding="utf-8") as f:
         rows = list(csv.DictReader(f))
     ok = [r for r in rows if r["can_start_now"] == "True" and r["hit_max_dd"] == "False"]
     if not ok:
@@ -582,7 +588,7 @@ def main():
         p = os.path.join(HERE, "estado", f"{args.mode}_{symbol}.json")
         if not os.path.exists(p):
             sys.exit("Sem estado salvo para esse modo/moeda.")
-        st = json.load(open(p))
+        st = json.load(open(p, encoding="utf-8"))
         price = BinanceAPI(PUBLIC_DATA_URL).price(symbol)
         eq = st["usdt"] + st["base"] * price
         print(f"{symbol} [{args.mode}] patrimônio ${eq:.2f} ({eq - st['capital']:+.2f}) | ciclos {st['cycles']} | "
