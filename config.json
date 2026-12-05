@@ -1,0 +1,32 @@
+{
+  "capital_usdt": 100,
+  "fee_rate": 0.001,
+  "fee_paid_in_bnb": false,
+
+  "grid_step_pct": 0.8,
+  "min_order_usdt": 6,
+  "min_levels": 4,
+  "max_levels": 15,
+
+  "kline_interval": "1h",
+  "range_lookback_hours": 72,
+  "min_range_pct": 4,
+  "max_range_pct": 12,
+
+  "trend_filter": true,
+  "trend_ema_hours": 72,
+  "max_drop_24h_pct": 5,
+
+  "out_of_range_hours": 12,
+  "stop_loss_pct": 5,
+  "pause_after_stop_hours": 24,
+  "max_drawdown_pct": 15,
+
+  "poll_seconds": 20,
+  "report_every_minutes": 30,
+
+  "top_n": 100,
+  "exclude_bases": ["USDC", "FDUSD", "TUSD", "DAI", "USDP", "BUSD", "EUR", "EURI", "AEUR", "USD1", "USDE", "PYUSD", "BFUSD", "RLUSD", "XUSD", "U", "PAXG", "XAUT", "WBTC", "WBETH", "BNSOL", "RWUSD"],
+  "exclude_bases_note": "Acoes tokenizadas (sufixo B) sao detectadas por exclude_stock_tokens abaixo.",
+  "exclude_stock_tokens": ["ANTB", "GOOGLB", "QQQB", "SPCXB", "SNDKB", "MUB", "MSTRB", "COINB", "INTCB", "CRCLB", "NVDAB", "NBISB", "KORUB", "SOXLB", "BMNRB", "SNXXB", "SOXSB", "TSLAB", "AAPLB", "AMZNB", "METAB", "MSFTB", "SPYB", "HOODB"]
+}

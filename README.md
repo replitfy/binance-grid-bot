@@ -1,0 +1,96 @@
+# Robô de Grid Trading — Binance Spot (US$ 100)
+
+Robô que compra e vende automaticamente uma criptomoeda dentro de uma faixa de preço,
+lucrando alguns centavos em cada oscilação, e que escolhe a moeda entre as **100 de maior
+volume** na Binance (pares USDT, só cripto: sem stablecoins e sem ações tokenizadas).
+
+> ⚠️ **Aviso honesto:** isto é um experimento. Grid ganha centavos em mercado **lateral** e
+> perde em mercado em **queda**. Use só dinheiro que você aceita perder. Nada aqui é
+> recomendação de investimento.
+
+## Como funciona
+
+1. **Screener** (`screener.py`): pega as 100 moedas de maior volume, roda um backtest
+   de ~33 dias em cada uma e mostra quais funcionariam melhor e quais estão aptas **agora**.
+2. **Grid**: o robô define uma faixa (ex.: 40.000 – 45.000), divide em ~10–15 níveis
+   (~0,8% entre eles) e deixa ordens de compra abaixo do preço e de venda acima.
+   Cada "compra embaixo → vende em cima" é um **ciclo** e rende ~0,5% da ordem já sem taxas
+   (≈ US$ 0,03–0,05 por ciclo com US$ 100).
+3. **Proteções** (todas no `config.json`):
+   | Regra | Padrão | O que faz |
+   |---|---|---|
+   | Filtro de tendência | EMA 72h + queda 24h > 5% | Não monta grid com o mercado caindo |
+   | Stop-loss | 5% abaixo da faixa | Vende tudo e pausa 24h |
+   | Perda máxima | 15% do capital | Vende tudo e **desliga o robô** |
+   | Recentrar | 12h acima da faixa | Remonta o grid no preço novo |
+   | Capital máximo | US$ 100 | Nunca usa mais que isso, mesmo com mais saldo na conta |
+
+## Instalação (no seu PC ou VPS)
+
+```bash
+pip install -r requirements.txt
+```
+
+## Passo a passo recomendado
+
+```bash
+# 1) Quais moedas estão boas? (gera resultados/screener.csv)
+python screener.py
+
+# 2) Backtest de uma moeda específica
+python backtest.py SOLUSDT
+
+# 3) Replay: roda o ROBÔ de verdade sobre o histórico, em segundos
+python bot.py --mode replay --symbol SOLUSDT
+
+# 4) Paper trading: preço real, dinheiro de mentira (deixe rodando 1–2 semanas)
+python bot.py --mode paper --symbol auto
+
+# 5) Testnet da Binance (ordens reais, dinheiro de teste)
+export BINANCE_TESTNET_API_KEY=...   BINANCE_TESTNET_API_SECRET=...
+python bot.py --mode testnet --symbol SOLUSDT
+
+# 6) Dinheiro real (só depois de tudo acima)
+export BINANCE_API_KEY=...   BINANCE_API_SECRET=...
+python bot.py --mode live --symbol SOLUSDT --confirm-live
+```
+
+Ver como está: `python bot.py --mode paper --symbol SOLUSDT --status`
+Arquivos gerados em `estado/`: `*.log` (diário), `*_trades.csv` (cada operação), `*.json` (estado).
+
+### Parar o robô
+- **Parada segura:** crie um arquivo `STOP` na pasta (`touch STOP`). O robô cancela as ordens,
+  vende a moeda que comprou e encerra. Apague o `STOP` antes de iniciar de novo.
+- **Ctrl+C:** só fecha o programa. As ordens **ficam abertas** na Binance e o robô retoma
+  de onde parou quando você rodar o mesmo comando.
+
+## Criando a chave de API com segurança
+
+1. Binance → Perfil → **Gerenciamento de API** → Criar API (tipo "gerada pelo sistema").
+2. Marque **somente**: *Enable Reading* e *Enable Spot & Margin Trading*.
+3. **NUNCA** marque *Enable Withdrawals*. O robô **se recusa a rodar** se a chave puder sacar.
+4. Em *Restrict access to trusted IPs*, coloque o IP da sua VPS.
+5. Nunca coloque a chave no código nem mande em chat: use variáveis de ambiente.
+
+Chave da **Testnet**: entre em https://testnet.binance.vision com sua conta do GitHub e gere a chave lá.
+
+## Rodando 24h numa VPS (Linux)
+
+```bash
+sudo apt install -y python3-pip tmux
+pip install -r requirements.txt
+tmux new -s robo
+export BINANCE_API_KEY=...  BINANCE_API_SECRET=...
+python3 bot.py --mode live --symbol SOLUSDT --confirm-live
+# Ctrl+B depois D para sair deixando rodando; `tmux attach -t robo` para voltar
+```
+
+## Dúvidas comuns
+
+- **Por que só 1 moeda?** Com US$ 100 e ordem mínima de ~US$ 5–6, cabem ~15 ordens.
+  Dá para rodar 2 moedas com `--capital 50` em cada processo, mas com menos níveis.
+- **Taxas:** 0,1% por ordem. Com BNB na conta e o desconto ligado fica 0,075%;
+  nesse caso coloque `"fee_paid_in_bnb": true` no `config.json`.
+- **Sobra "poeira":** frações menores que o lote mínimo da Binance não podem ser vendidas;
+  ficam centavos parados na conta.
+- **Impostos:** ganhos com cripto devem ser declarados. Verifique as regras atuais da Receita.

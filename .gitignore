@@ -1,0 +1,5 @@
+estado/
+STOP
+__pycache__/
+*.pyc
+.env
