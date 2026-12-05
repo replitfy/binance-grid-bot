@@ -83,3 +83,4 @@ table.dense{font-size:12.5px}
 table.dense th,table.dense td{padding:5px 6px;white-space:nowrap}
 table.dense th{white-space:normal;vertical-align:bottom;line-height:1.25}
 table.dense th:first-child,table.dense td:first-child{position:sticky;left:0;background:var(--panel);z-index:1}
+td.coin{cursor:help}

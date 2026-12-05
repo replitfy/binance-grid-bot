@@ -5,3 +5,4 @@ __pycache__/
 .env
 bot_settings.json
 secrets.json
+resultados/coin_names.json

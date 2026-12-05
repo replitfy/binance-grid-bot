@@ -253,7 +253,73 @@ def get_screener():
         with open(SCREENER_CSV, encoding="utf-8", newline="") as f:
             rows = list(csv.DictReader(f))
     p = SCREENER_PROC["p"]
-    return {"rows": rows, "updated": mtime, "running": bool(p and p.poll() is None)}
+    return {"rows": rows, "updated": mtime, "running": bool(p and p.poll() is None),
+            "names": names_for([r["symbol"] for r in rows])}
+
+
+# ------------------------------------------------------------ nomes das moedas
+NAMES_PATH = os.path.join(BOT_DIR, "resultados", "coin_names.json")
+NAMES_TTL = 7 * 86400
+_FALLBACK_NAMES = {"BTC": "Bitcoin", "ETH": "Ethereum", "BNB": "BNB", "XRP": "XRP", "SOL": "Solana", "DOGE": "Dogecoin",
+                   "ADA": "Cardano", "TRX": "TRON", "LINK": "Chainlink", "AVAX": "Avalanche", "LTC": "Litecoin",
+                   "DOT": "Polkadot", "SHIB": "Shiba Inu", "BCH": "Bitcoin Cash", "UNI": "Uniswap", "XLM": "Stellar",
+                   "NEAR": "NEAR Protocol", "SUI": "Sui", "PEPE": "Pepe", "AAVE": "Aave", "ETC": "Ethereum Classic",
+                   "ICP": "Internet Computer", "FIL": "Filecoin", "APT": "Aptos", "ARB": "Arbitrum", "OP": "Optimism"}
+_NAMES = {"data": None, "ts": 0.0, "loading": False}
+
+
+def _fetch_names():
+    import requests
+    names = {}
+    for page in (1, 2, 3):
+        r = requests.get("https://api.coingecko.com/api/v3/coins/markets",
+                         params={"vs_currency": "usd", "order": "market_cap_desc", "per_page": 250, "page": page},
+                         timeout=15)
+        r.raise_for_status()
+        for c in r.json():
+            names.setdefault(str(c["symbol"]).upper(), c["name"])   # maior valor de mercado vence duplicatas
+        time.sleep(2)
+    return names
+
+
+def _refresh_names():
+    try:
+        data = _fetch_names()
+        if len(data) > 100:
+            _NAMES["data"], _NAMES["ts"] = data, time.time()
+            tmp = NAMES_PATH + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump({"ts": _NAMES["ts"], "names": data}, f, ensure_ascii=False)
+            os.replace(tmp, NAMES_PATH)
+    except Exception:
+        _NAMES["ts"] = time.time() - NAMES_TTL + 3600      # falhou: tenta de novo em 1 hora
+    finally:
+        _NAMES["loading"] = False
+
+
+def coin_names():
+    """Mapa TICKER -> nome. Devolve o que já tem (disco/reserva) e atualiza em segundo plano."""
+    if _NAMES["data"] is None:
+        _NAMES["data"] = dict(_FALLBACK_NAMES)
+        try:
+            with open(NAMES_PATH, encoding="utf-8") as f:
+                saved = json.load(f)
+            _NAMES["data"], _NAMES["ts"] = saved["names"], saved["ts"]
+        except (OSError, ValueError, KeyError):
+            pass
+    if time.time() - _NAMES["ts"] > NAMES_TTL and not _NAMES["loading"]:
+        _NAMES["loading"] = True
+        threading.Thread(target=_refresh_names, daemon=True).start()
+    return _NAMES["data"]
+
+
+def names_for(symbols):
+    names = coin_names()
+    out = {}
+    for sym in symbols:
+        base = sym[:-4] if sym.endswith("USDT") else sym
+        out[sym] = names.get(base.upper()) or names.get(base)      # None se não encontrada
+    return out
 
 
 # ----------------------------------------------------------------- config
@@ -323,7 +389,7 @@ def settings_payload():
         with open(SCREENER_CSV, encoding="utf-8", newline="") as f:
             sugg = [r["symbol"] for r in csv.DictReader(f)]
     return {"settings": settings.load(), "min_slot": settings.MIN_SLOT_USDT, "max_slots": settings.MAX_SLOTS,
-            "live_phrase": settings.LIVE_PHRASE, "suggestions": sugg,
+            "live_phrase": settings.LIVE_PHRASE, "suggestions": sugg, "names": names_for(sugg),
             "keys": {"testnet": settings.key_status("testnet"), "live": settings.key_status("live")}}
 
 

@@ -300,7 +300,7 @@ async function renderOps(box) {
   const total = num(cur.capital_usdt);
   const slotsBox = el("div");
   const summary = el("div", { class: "note" });
-  const dl = el("datalist", { id: "sym-list" }, el("option", { value: "auto" }), ...j.suggestions.map((x) => el("option", { value: x })));
+  const dl = el("datalist", { id: "sym-list" }, el("option", { value: "auto" }), ...j.suggestions.map((x) => el("option", { value: x, label: (j.names && j.names[x]) || "" })));
   const rows = [];
   function addSlot(sym, cap) {
     const s = el("input", { type: "text", list: "sym-list", value: sym, placeholder: "SOLUSDT ou auto" });
@@ -462,12 +462,20 @@ function drawScreener(box) {
       const good = c.bad ? !yes : yes;
       return el("td", { class: good ? "pos" : "neg", text: yes ? "sim" : "não" });
     }
-    if (c.str) return el("td", { text: r[c.k] });
+    if (c.str) {
+      const tk = r.symbol.replace("USDT", "");
+      const nm = scrData.names && scrData.names[r.symbol];
+      const tip = !nm ? `${tk}: nome não encontrado na CoinGecko` : nm.toUpperCase() === tk.toUpperCase() ? nm : `${nm} (${tk})`;
+      const td = el("td", { class: "coin", text: r[c.k] });
+      td.addEventListener("mouseenter", () => showTip(td, tip));
+      td.addEventListener("mouseleave", hideTip);
+      return td;
+    }
     const v = parseFloat(r[c.k]);
     return el("td", { class: c.color ? (v >= 0 ? "pos" : "neg") : "", text: c.f(v) });
   })));
   box.replaceChildren(head,
-    el("p", { class: "note", text: "Backtest de ~33 dias com as regras atuais. Clique no título de uma coluna para ordenar e passe o mouse no (i) para ver o que ela significa." }),
+    el("p", { class: "note", text: "Backtest de ~33 dias com as regras atuais. Clique no título de uma coluna para ordenar e passe o mouse no (i) para ver o que ela significa. Passe o mouse no nome da moeda para ver o nome completo (fonte: CoinGecko; em moedas pequenas pode divergir)." }),
     el("div", { class: "scroll" }, el("table", { class: "dense" }, el("thead", {}, tr0), el("tbody", {}, ...body))));
 }
 
