@@ -259,7 +259,7 @@ async function renderTab(force) {
     box.replaceChildren(pre);
     if (atBottom || force) pre.scrollTop = pre.scrollHeight;
   } else if (activeTab === "screener") {
-    if (force || !box.dataset.loaded || lastStatus) await renderScreener(box);
+    if (force || !box.dataset.loaded) await renderScreener(box);
   } else if (activeTab === "config") {
     if (force || !box.dataset.loaded) await renderConfig(box);
   }
@@ -378,17 +378,105 @@ async function renderOps(box) {
     keyCard("testnet", "Testnet"), keyCard("live", "Real (dinheiro real)"));
 }
 
+// ---------------------------------------------------------------- screener
+const pct = (v) => (v >= 0 ? "+" : "") + v.toFixed(2) + "%";
+const SCR_COLS = [
+  { k: "symbol", l: "Moeda", str: true, t: "Par negociado contra o USDT (dólar digital). Ex.: SOLUSDT = Solana." },
+  { k: "volume_24h_musd", l: "Volume 24h", f: (v) => "$" + v.toLocaleString("pt-BR") + " mi",
+    t: "Quanto foi negociado nas últimas 24 horas, em milhões de dólares. Mais volume = mais gente negociando, então as ordens do robô são executadas com facilidade." },
+  { k: "grid_ret_pct", l: "Grid", f: pct, color: true,
+    t: "Resultado simulado do robô nos últimos ~33 dias, com as regras atuais e já descontadas as taxas. Positivo = teria lucrado. É a coluna mais importante." },
+  { k: "hold_ret_pct", l: "Só segurar", f: pct, color: true,
+    t: "Quanto a moeda variou no mesmo período para quem só comprou e segurou. Serve de comparação: se 'Grid' for melhor que 'Só segurar', o robô ajudou." },
+  { k: "half1_pct", l: "1ª metade", f: pct, color: true,
+    t: "Resultado do grid só na primeira metade do período testado." },
+  { k: "half2_pct", l: "2ª metade", f: pct, color: true,
+    t: "Resultado do grid só na segunda metade (a mais recente). Se as duas metades forem positivas, o ganho é consistente e não sorte de um momento só." },
+  { k: "max_dd_pct", l: "Queda máx.", f: (v) => v.toFixed(1) + "%",
+    t: "Maior queda do patrimônio simulado, do ponto mais alto ao mais baixo. Quanto menor, mais tranquilo. Perto do limite de perda do robô (15%) significa que ele quase foi desligado." },
+  { k: "cycles", l: "Ciclos", f: (v) => String(v),
+    t: "Quantas vezes o robô completou 'comprou embaixo e vendeu em cima'. Cada ciclo rende uns 0,5% da ordem. Mais ciclos = mais lucro vindo das pequenas oscilações." },
+  { k: "stoplosses", l: "Stops", f: (v) => String(v),
+    t: "Quantas vezes o stop-loss foi acionado no teste (o robô vendeu tudo porque o preço caiu abaixo da faixa). Quanto menos, melhor." },
+  { k: "choppiness_er14d", l: "Tendência", f: (v) => v.toFixed(2),
+    t: "Índice de 0 a 1 nos últimos 14 dias. Perto de 0: o preço vai e volta no mesmo lugar (ótimo para grid). Perto de 1: o preço anda em linha reta, para cima ou para baixo (ruim para grid)." },
+  { k: "avg_1h_range_pct", l: "Oscil./hora", f: (v) => v.toFixed(2) + "%",
+    t: "Quanto o preço varia, em média, dentro de cada hora (da mínima à máxima), nas últimas 2 semanas. Mais oscilação dá mais oportunidades de ciclo, mas também mais risco." },
+  { k: "consistent", l: "Consistente", bool: true,
+    t: "'sim' quando o grid foi positivo nas duas metades do período. É um sinal de que o resultado não foi acaso." },
+  { k: "hit_max_dd", l: "Parou?", bool: true, bad: true,
+    t: "'sim' se, no teste, o robô atingiu a perda máxima e se desligou sozinho. Evite moedas assim." },
+  { k: "can_start_now", l: "Apta agora", bool: true,
+    t: "'sim' se a moeda passa no filtro de tendência neste momento (preço acima da média móvel e sem queda forte em 24h). Só moedas aptas recebem um grid novo." },
+];
+let scrData = null;
+let scrSort = { k: "grid_ret_pct", dir: -1 };
+
+const tipEl = el("div", { id: "tip", class: "hidden" });
+document.body.append(tipEl);
+function showTip(target, text) {
+  tipEl.textContent = text;
+  tipEl.classList.remove("hidden");
+  const r = target.getBoundingClientRect();
+  const w = tipEl.offsetWidth, h = tipEl.offsetHeight;
+  let x = Math.min(Math.max(8, r.left + r.width / 2 - w / 2), window.innerWidth - w - 8);
+  let y = r.bottom + 8;
+  if (y + h > window.innerHeight - 8) y = Math.max(8, r.top - h - 8);
+  tipEl.style.left = x + "px";
+  tipEl.style.top = y + "px";
+}
+const hideTip = () => tipEl.classList.add("hidden");
+document.addEventListener("scroll", hideTip, true);
+
+function drawScreener(box) {
+  const j = scrData;
+  const col = SCR_COLS.find((c) => c.k === scrSort.k) || SCR_COLS[2];
+  const val = (r) => (col.str ? r[col.k] : col.bool ? (r[col.k] === "True" ? 1 : 0) : parseFloat(r[col.k]));
+  const rows = [...j.rows].sort((a, b) => {
+    const x = val(a), y = val(b);
+    return (x < y ? -1 : x > y ? 1 : 0) * scrSort.dir || a.symbol.localeCompare(b.symbol);
+  });
+  const head = el("div", { class: "note" });
+  head.append(`Atualizado: ${when(j.updated)} ${j.running ? "· rodando agora…" : ""} · ${rows.length} moedas `,
+    el("button", { class: "btn small", text: "Atualizar tabela", onclick: () => renderScreener(box) }), " ",
+    el("button", { class: "btn small", text: "Rodar screener agora", onclick: async () => { await act("run_screener"); } }));
+  const tr0 = el("tr");
+  for (const c of SCR_COLS) {
+    const icon = el("span", { class: "tipicon", tabindex: "0", text: "i", "aria-label": "O que significa " + c.l });
+    icon.addEventListener("mouseenter", () => showTip(icon, c.t));
+    icon.addEventListener("mouseleave", hideTip);
+    icon.addEventListener("focus", () => showTip(icon, c.t));
+    icon.addEventListener("blur", hideTip);
+    icon.addEventListener("click", (e) => { e.stopPropagation(); showTip(icon, c.t); });
+    const arrow = el("span", { class: "arrow", text: scrSort.k === c.k ? (scrSort.dir < 0 ? "▼" : "▲") : "" });
+    const th = el("th", { class: "sortable" + (scrSort.k === c.k ? " sorted" : ""), title: "Clique para ordenar" }, c.l, " ", arrow, icon);
+    th.addEventListener("click", () => {
+      scrSort = { k: c.k, dir: scrSort.k === c.k ? -scrSort.dir : (c.str ? 1 : -1) };
+      hideTip(); drawScreener(box);
+    });
+    tr0.append(th);
+  }
+  const body = rows.map((r) => el("tr", {}, ...SCR_COLS.map((c) => {
+    if (c.bool) {
+      const yes = r[c.k] === "True";
+      const good = c.bad ? !yes : yes;
+      return el("td", { class: good ? "pos" : "neg", text: yes ? "sim" : "não" });
+    }
+    if (c.str) return el("td", { text: r[c.k] });
+    const v = parseFloat(r[c.k]);
+    return el("td", { class: c.color ? (v >= 0 ? "pos" : "neg") : "", text: c.f(v) });
+  })));
+  box.replaceChildren(head,
+    el("p", { class: "note", text: "Backtest de ~33 dias com as regras atuais. Clique no título de uma coluna para ordenar e passe o mouse no (i) para ver o que ela significa." }),
+    el("div", { class: "scroll" }, el("table", {}, el("thead", {}, tr0), el("tbody", {}, ...body))));
+}
+
 async function renderScreener(box) {
   const j = await api("/api/screener").catch(() => null);
   if (!j) return;
   box.dataset.loaded = "1";
-  const head = el("div", { class: "note" });
-  head.append(`Atualizado: ${when(j.updated)} ${j.running ? "· rodando agora…" : ""} `,
-    el("button", { class: "btn small", text: "Rodar screener agora", onclick: () => act("run_screener") }));
-  const rows = j.rows.slice(0, 60).map((r) => tr(r.symbol, `${r.grid_ret_pct}%`, `${r.hold_ret_pct}%`, `${r.half1_pct}% / ${r.half2_pct}%`,
-    `${r.max_dd_pct}%`, r.cycles, el("td", { class: r.can_start_now === "True" ? "pos" : "neg", text: r.can_start_now === "True" ? "sim" : "não" })));
-  box.replaceChildren(head, el("p", { class: "note", text: "Backtest de ~33 dias com as regras atuais. 'Apta agora' = passa no filtro de tendência neste momento." }),
-    table(["Moeda", "Grid", "Só segurar", "1ª / 2ª metade", "Queda máx.", "Ciclos", "Apta agora"], rows));
+  scrData = j;
+  drawScreener(box);
 }
 
 async function renderConfig(box) {
