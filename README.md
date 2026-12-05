@@ -113,3 +113,16 @@ python bot.py --mode testnet --symbol SOLUSDT
 4. Parar com segurança: `New-Item STOP -ItemType File` (apague com `Remove-Item STOP` antes de reiniciar).
 5. Para o robô não parar: desative suspensão em Configurações > Sistema > Energia e deixe a janela aberta.
 6. Na chave de API, restrinja ao IP **público** da sua internet, não ao 192.168.x.x.
+
+## Instalação em VPS Linux (ex.: Oracle Cloud, Ubuntu)
+
+```bash
+git clone https://github.com/replitfy/binance-grid-bot
+cd binance-grid-bot
+bash deploy/install.sh
+sudo systemctl start binance-bot
+journalctl -u binance-bot -f        # acompanhar
+```
+- Modo e chaves ficam em `/etc/binance-bot.env` (permissão 600). Edite com `sudo nano /etc/binance-bot.env` e reinicie com `sudo systemctl restart binance-bot`.
+- O serviço sobe sozinho no boot e reinicia se cair. Para parar com segurança: `touch STOP` na pasta do robô.
+- Estado e logs: pasta `estado/`.
