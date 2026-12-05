@@ -62,6 +62,7 @@ EDITABLE = {
     "out_of_range_hours": ("int", 1, 72, "Horas acima da faixa antes de recentrar"),
     "report_every_minutes": ("int", 1, 240, "Resumo no log a cada (minutos)"),
     "fee_paid_in_bnb": ("bool", None, None, "Taxas pagas em BNB (desconto 25%)"),
+    "loss_budget_pct": ("float", 0, 10, "Orçamento de perda por grid (% do capital; 0 = desligado)"),
 }
 
 SESSIONS = {}
@@ -200,6 +201,21 @@ def build_detail(key, st, cfg):
     }
 
 
+def read_optional(name):
+    try:
+        return read_json(os.path.join(ESTADO, name))
+    except (OSError, ValueError):
+        return None
+
+
+def get_portfolio_points():
+    mode = settings.load()["mode"]
+    rows = tail_csv(os.path.join(ESTADO, f"portfolio-{mode}.csv"), 5000)
+    step = max(1, len(rows) // 600)
+    rows = rows[::step] + ([rows[-1]] if rows and (len(rows) - 1) % step else [])
+    return [{"t": r["quando"], "equity": float(r["patrimonio"])} for r in rows]
+
+
 def build_status(key):
     cfg = load_config()
     states = list_states()
@@ -217,6 +233,8 @@ def build_status(key):
                     "grid_active": st["grid_active"], "mtime": mt} for k, st, mt in states],
         "selected": chosen[0] if chosen else None,
         "detail": build_detail(chosen[0], chosen[1], cfg) if chosen else None,
+        "selector": read_optional("selector.json"),
+        "portfolio": read_optional(f"portfolio-{settings.load()['mode']}.json"),
     }
 
 
@@ -553,6 +571,8 @@ class Handler(BaseHTTPRequestHandler):
                     return self._send(200, {"points": get_equity(key)})
                 rows = tail_csv(os.path.join(ESTADO, key + "_trades.csv"), 100)
                 return self._send(200, {"rows": rows[::-1]})
+            if url.path == "/api/portfolio":
+                return self._send(200, {"points": get_portfolio_points()})
             if url.path == "/api/screener":
                 return self._send(200, get_screener())
             if url.path == "/api/settings":

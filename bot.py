@@ -35,7 +35,7 @@ import time
 import uuid
 
 import settings
-from backtest import HERE, geometric_levels, load_config, plan_grid, trend_ok
+from backtest import HERE, geometric_levels, load_config, plan_grid, size_for_loss, trend_ok
 from binance_api import (LIVE_URL, PUBLIC_DATA_URL, TESTNET_URL, BinanceAPI,
                          BinanceError, SymbolFilters)
 
@@ -369,8 +369,17 @@ class GridBot:
         min_order = max(cfg["min_order_usdt"], float(f.min_notional) * 1.1)
         while n > 2 and budget * 0.98 / n < min_order:
             n -= 1
-        L = geometric_levels(lo, hi, n)
         per = budget * 0.98 / n
+        lb = cfg.get("loss_budget_pct", 0)
+        if lb:
+            res = size_for_loss(lo, hi, n, price, cfg, budget * lb / 100, budget, min_order)
+            if res is None:
+                self.log(f"Grid recusado: o orçamento de perda ({lb}% = ${budget * lb / 100:.2f}) não comporta "
+                         f"ordens acima do mínimo nesta faixa. Fico em caixa; nova tentativa em 15 min.")
+                st["paused_until"] = self.ex.now() + 900
+                return False
+            n, per = res
+        L = geometric_levels(lo, hi, n)
         k = min(range(n + 1), key=lambda i: abs(L[i] - price))
         base_needed = sum(per / L[i - 1] for i in range(k + 1, n + 1))
         diff = base_needed - st["base"]
@@ -386,7 +395,8 @@ class GridBot:
         st["grids_built"] += 1
         step_pct = ((hi / lo) ** (1 / n) - 1) * 100
         self.log(f"GRID montado em {self.symbol}: faixa {lo:.6g} – {hi:.6g}, {n} intervalos de {step_pct:.2f}%, "
-                 f"~${per:.2f} por ordem, preço atual {price:.6g}")
+                 f"~${per:.2f} por ordem, preço atual {price:.6g}"
+                 + (f" (orçamento de perda {lb}% = ${budget * lb / 100:.2f})" if lb else ""))
         base_left = st["base"]
         for i in range(k - 1, -1, -1):
             self.new_order(i, "buy", per / L[i])
@@ -394,6 +404,7 @@ class GridBot:
             q = min(per / L[i - 1], base_left)
             base_left -= q
             self.new_order(i, "sell", q, buy_price=L[i - 1])
+        return True
 
     def new_order(self, level, side, qty, buy_price=None):
         f = self.ex.filters
@@ -631,21 +642,51 @@ def active_symbols(mode):
 
 
 def _screener_pick(claimed):
-    """Roda o screener e devolve a melhor moeda apta que ainda não está em uso (ou None)."""
+    """Roda o screener e escolhe a melhor moeda apta. Devolve (símbolo ou None, resumo da decisão)
+    e grava o resumo em estado/selector.json para o painel mostrar o motivo exato."""
+    info = {"ts": time.time(), "screener_ok": True, "total": 0, "trend_ok": 0, "dropped_max_dd": [],
+            "dropped_claimed": [], "candidates": [], "chosen": None, "next_check": None}
     try:
         subprocess.run([sys.executable, os.path.join(HERE, "screener.py")], check=True, timeout=600,
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     except Exception as e:
+        info["screener_ok"] = False
         print(f"Screener falhou ({e}).", flush=True)
     path = os.path.join(HERE, "resultados", "screener.csv")
-    if not os.path.exists(path):
-        return None
-    with open(path, encoding="utf-8") as f:
-        rows = list(csv.DictReader(f))
-    ok = [r for r in rows if r["can_start_now"] == "True" and r["hit_max_dd"] == "False"
-          and r["symbol"] not in claimed]
+    rows = []
+    if os.path.exists(path):
+        with open(path, encoding="utf-8") as f:
+            rows = list(csv.DictReader(f))
+    info["total"] = len(rows)
+    apt = [r for r in rows if r["can_start_now"] == "True"]
+    info["trend_ok"] = len(apt)
+    info["dropped_max_dd"] = [r["symbol"] for r in apt if r["hit_max_dd"] == "True"]
+    info["dropped_claimed"] = [r["symbol"] for r in apt if r["hit_max_dd"] == "False" and r["symbol"] in claimed]
+    ok = [r for r in apt if r["hit_max_dd"] == "False" and r["symbol"] not in claimed]
     ok.sort(key=lambda r: float(r["grid_ret_pct"]), reverse=True)
-    return ok[0]["symbol"] if ok else None
+    info["candidates"] = [r["symbol"] for r in ok]
+    info["chosen"] = ok[0]["symbol"] if ok else None
+    if not ok:
+        info["next_check"] = time.time() + 3600
+    try:
+        os.makedirs(os.path.join(HERE, "estado"), exist_ok=True)
+        tmp = os.path.join(HERE, "estado", "selector.json.tmp")
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(info, f, ensure_ascii=False)
+        os.replace(tmp, os.path.join(HERE, "estado", "selector.json"))
+    except OSError:
+        pass
+    return info["chosen"], info
+
+
+def selector_summary(info):
+    txt = (f"Seleção: {info['total']} moedas analisadas | {info['trend_ok']} passaram no filtro de tendência")
+    if info["dropped_max_dd"]:
+        txt += f" | {len(info['dropped_max_dd'])} descartadas por terem atingido a perda máxima no backtest"
+    if info["dropped_claimed"]:
+        txt += f" | {len(info['dropped_claimed'])} já em uso"
+    txt += f" | candidatas: {len(info['candidates'])}"
+    return txt
 
 
 def run_from_settings():
@@ -705,9 +746,46 @@ def run_from_settings():
     resolving = {"busy": False}
 
     def resolve(r):
-        sym = _screener_pick(set(claimed))
+        sym, info = _screener_pick(set(claimed))
+        r["info"] = info
         r["result"] = sym or ""
         resolving["busy"] = False
+
+    pdir = os.path.join(HERE, "estado")
+    os.makedirs(pdir, exist_ok=True)
+    pcsv = os.path.join(pdir, f"portfolio-{mode}.csv")
+    pjson = os.path.join(pdir, f"portfolio-{mode}.json")
+
+    def snapshot():
+        """Registra a carteira inteira (moedas + caixa), mesmo quando nenhuma moeda está operando."""
+        eq = cap = 0.0
+        active = []
+        for r in runners:
+            c = r["slot"]["capital"]
+            b = r["bot"]
+            if b is None or r["dead"]:
+                eq += c
+                cap += c
+                continue
+            st = b.st
+            eq += st["usdt"] + st["base"] * (st.get("last_price") or 0.0)
+            cap += st["capital"]
+            if st["grid_active"]:
+                active.append(st["symbol"])
+        status = "Operando: " + ", ".join(active) if active else "Em caixa, aguardando entrada"
+        ts = datetime.datetime.now().isoformat(timespec="seconds")
+        new = not os.path.exists(pcsv)
+        with open(pcsv, "a", encoding="utf-8") as f:
+            if new:
+                f.write("quando,patrimonio,capital\n")
+            f.write(f"{ts},{eq:.4f},{cap:.4f}\n")
+        with open(pjson + ".tmp", "w", encoding="utf-8") as f:
+            json.dump({"ts": time.time(), "equity": eq, "capital": cap, "status": status,
+                       "active": active, "mode": mode}, f, ensure_ascii=False)
+        os.replace(pjson + ".tmp", pjson)
+
+    snapshot()
+    last_snap = time.time()
 
     try:
         while True:
@@ -743,7 +821,8 @@ def run_from_settings():
                                 say(f"{pick}: não consegui iniciar ({e})")
                                 r["next_try"] = now + 300
                         else:
-                            say("Nenhuma moeda apta agora (mercado em queda). Nova checagem em 1 hora.")
+                            info = r.get("info")
+                            say((selector_summary(info) + ". " if info else "") + "Nova checagem em 1 hora.")
                             r["next_try"] = now + 3600
                     elif now >= r["next_try"] and not resolving["busy"] and not (r["thread"] and r["thread"].is_alive()):
                         resolving["busy"] = True
@@ -757,7 +836,11 @@ def run_from_settings():
                 except Exception as e:
                     b.log(f"Erro no ciclo (vou tentar de novo): {e}")
                     alive = True
+            if now - last_snap >= max(cfg["report_every_minutes"], 1) * 60:
+                snapshot()
+                last_snap = now
             if not alive:
+                snapshot()
                 say("Todos os robôs estão parados.")
                 return
             time.sleep(cfg["poll_seconds"])

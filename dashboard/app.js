@@ -74,11 +74,13 @@ async function refresh() {
   $("login").classList.add("hidden");
   $("app").classList.remove("hidden");
   renderHeader(s);
-  renderCards(s.detail);
+  renderCards(s.detail, s.portfolio);
   renderGauge(s.detail);
   if (s.detail) {
     selectedKey = s.selected;
-    drawChart(selectedKey);
+    drawChart("/api/equity?key=" + encodeURIComponent(selectedKey), s.detail.capital);
+  } else if (s.portfolio) {
+    drawChart("/api/portfolio", s.portfolio.capital);
   } else {
     $("chart-empty").classList.remove("hidden");
     $("chart").classList.add("hidden");
@@ -115,7 +117,7 @@ function renderHeader(s) {
   let msg = "", bad = false;
   if (s.stop_file) { msg = "Parada segura pendente (arquivo STOP). O robô vai vender a posição e encerrar."; }
   else if (d && d.stopped) { msg = `Robô parado: ${d.stop_reason || "parada"}. Use "Reativar após parada" e depois "Iniciar".`; bad = true; }
-  else if (svc.available && svc.active_state === "active" && !d) { msg = "Aguardando uma moeda apta (mercado em queda ou sem sinal). O screener roda a cada hora."; }
+  else if (svc.available && svc.active_state === "active" && !d) { msg = waitingMessage(s.selector); }
   else if (d && d.paused_until && d.paused_until * 1000 > Date.now()) { msg = "Em pausa após stop-loss até " + when(d.paused_until) + "."; }
   else if (d && !d.grid_active && svc.active_state === "active") { msg = "Sem grid ativo: aguardando o filtro de tendência liberar."; }
   banner.textContent = msg;
@@ -130,8 +132,30 @@ function renderHeader(s) {
   }
 }
 
-function renderCards(d) {
+function waitingMessage(sel) {
+  if (!sel) return "Aguardando a primeira seleção de moedas (o screener leva cerca de 1 minuto).";
+  const hh = (t) => new Date(t * 1000).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
+  let m = `Em caixa. Última seleção às ${hh(sel.ts)}: ${sel.total} moedas analisadas, ${sel.trend_ok} passaram no filtro de tendência`;
+  if (sel.dropped_max_dd.length) m += `, mas ${sel.dropped_max_dd.length} foram descartadas por já terem atingido a perda máxima no backtest (${sel.dropped_max_dd.slice(0, 6).map((x) => x.replace("USDT", "")).join(", ")}${sel.dropped_max_dd.length > 6 ? "…" : ""})`;
+  m += sel.candidates.length ? `. Candidatas: ${sel.candidates.length}.` : ". Nenhuma candidata.";
+  if (!sel.screener_ok) m += " (o screener falhou nesta rodada)";
+  if (sel.next_check) m += ` Próxima checagem às ${hh(sel.next_check)}.`;
+  return m;
+}
+
+function renderCards(d, pf) {
   const set = (id, txt, cls) => { const e = $(id); e.textContent = txt; if (cls !== undefined) e.className = "val " + cls; };
+  if (!d && pf) {
+    set("c-equity", usd(pf.equity));
+    $("c-equity-sub").textContent = pf.status;
+    const pnl = pf.equity - pf.capital;
+    set("c-pnl", `${pnl >= 0 ? "+" : "-"}${usd(Math.abs(pnl))}`, pnl >= 0 ? "pos" : "neg");
+    $("c-pnl-sub").textContent = `${sgn((pnl / (pf.capital || 1)) * 100)}%`;
+    for (const id of ["c-grid", "c-fees", "c-dd", "c-pos"]) set(id, "–");
+    for (const id of ["c-cycles", "c-fees-sub", "c-dd-sub", "c-pos-sub"]) $(id).textContent = "";
+    $("dd-bar").style.width = "0";
+    return;
+  }
   if (!d) {
     for (const id of ["c-equity", "c-pnl", "c-grid", "c-fees", "c-dd", "c-pos"]) set(id, "–");
     for (const id of ["c-equity-sub", "c-pnl-sub", "c-cycles", "c-fees-sub", "c-dd-sub", "c-pos-sub"]) $(id).textContent = "";
@@ -181,9 +205,10 @@ function renderGauge(d) {
 }
 
 // ---------------------------------------------------------------- gráfico
-async function drawChart(key) {
+async function drawChart(url, capital) {
   let pts = [];
-  try { pts = (await api("/api/equity?key=" + encodeURIComponent(key))).points; } catch (e) { return; }
+  try { pts = (await api(url)).points; } catch (e) { return; }
+  if (pts.length === 1) pts = [pts[0], { t: new Date().toISOString().slice(0, 19), equity: pts[0].equity }];
   const cv = $("chart"), empty = $("chart-empty");
   if (pts.length < 2) { cv.classList.add("hidden"); empty.classList.remove("hidden"); return; }
   cv.classList.remove("hidden"); empty.classList.add("hidden");
@@ -194,7 +219,7 @@ async function drawChart(key) {
   c.scale(dpr, dpr);
   c.clearRect(0, 0, W, H);
   const ys = pts.map((p) => p.equity);
-  const cap = lastStatus && lastStatus.detail ? lastStatus.detail.capital : ys[0];
+  const cap = capital || ys[0];
   let lo = Math.min(...ys, cap), hi = Math.max(...ys, cap);
   const pad = (hi - lo) * 0.15 || 0.5; lo -= pad; hi += pad;
   const L = 52, R = 10, T = 10, B = 22;
@@ -475,7 +500,7 @@ function drawScreener(box) {
     return el("td", { class: c.color ? (v >= 0 ? "pos" : "neg") : "", text: c.f(v) });
   })));
   box.replaceChildren(head,
-    el("p", { class: "note", text: "Backtest de ~33 dias com as regras atuais. Clique no título de uma coluna para ordenar e passe o mouse no (i) para ver o que ela significa. Passe o mouse no nome da moeda para ver o nome completo (fonte: CoinGecko; em moedas pequenas pode divergir)." }),
+    el("p", { class: "note", text: "Backtest de ~38 dias (cerca de 5 semanas) com as regras atuais. Clique no título de uma coluna para ordenar e passe o mouse no (i) para ver o que ela significa. Passe o mouse no nome da moeda para ver o nome completo (fonte: CoinGecko; em moedas pequenas pode divergir)." }),
     el("div", { class: "scroll" }, el("table", { class: "dense" }, el("thead", {}, tr0), el("tbody", {}, ...body))));
 }
 

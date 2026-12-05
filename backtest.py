@@ -78,6 +78,32 @@ def trend_ok(history, price, cfg):
     return True
 
 
+def size_for_loss(lo, hi, n, price, cfg, budget_usdt, equity, min_order):
+    """Tamanho por ordem para que a perda no PIOR caminho caiba no orçamento.
+
+    Pior caminho: todas as compras abaixo do preço executam, nenhuma venda acima executa e a posição
+    inteira sai a mercado no stop (lo * (1 - stop_loss)), com 1% de derrapagem extra e as taxas de
+    entrada e saída. Reduz o número de níveis até caber; devolve (n, per) ou None se nem min_levels cabem.
+    """
+    fee = cfg["fee_rate"] * (0.75 if cfg.get("fee_paid_in_bnb") else 1)
+    stop = lo * (1 - cfg["stop_loss_pct"] / 100) * 0.99
+    while n >= cfg["min_levels"]:
+        L = geometric_levels(lo, hi, n)
+        k = min(range(n + 1), key=lambda i: abs(L[i] - price))
+        u = 0.0                                   # perda no pior caminho por 1 USDT de "per"
+        for i in range(k + 1, n + 1):            # moeda comprada agora a mercado (cobre as vendas)
+            q = 1.0 / L[i - 1]
+            u += q * (price - stop) + fee * q * price + fee * q * stop
+        for i in range(k):                        # compras abaixo, todas executadas
+            q = 1.0 / L[i]
+            u += q * (L[i] - stop) + fee * q * L[i] + fee * q * stop
+        per = min(budget_usdt / u if u > 0 else float("inf"), equity * 0.98 / n)   # nunca acima do padrão
+        if per >= min_order:
+            return n, per
+        n -= 1
+    return None
+
+
 # --------------------------------------------------------------- simulador
 class GridSim:
     def __init__(self, cfg, capital):
@@ -90,11 +116,11 @@ class GridSim:
         self.grid_profit = 0.0
         self.active = False
 
-    def setup(self, price, lo, hi, n):
+    def setup(self, price, lo, hi, n, per=None):
         self.lo, self.hi, self.n = lo, hi, n
         self.levels = L = geometric_levels(lo, hi, n)
         budget = self.usdt + self.base * price
-        self.per = budget * 0.98 / n
+        self.per = per if per else budget * 0.98 / n
         k = min(range(n + 1), key=lambda i: abs(L[i] - price))
         self.orders = [None] * (n + 1)
         base_needed = 0.0
@@ -184,6 +210,7 @@ def run_backtest(candles, cfg, capital=None):
     paused_until = None
     stopped = False
     resets = stoplosses = 0
+    cash_hours = 0
     sl = cfg["stop_loss_pct"] / 100
     max_dd = cfg["max_drawdown_pct"] / 100
     peak = capital
@@ -194,10 +221,19 @@ def run_backtest(candles, cfg, capital=None):
         if (not stopped and not sim.active and (paused_until is None or i >= paused_until)
                 and trend_ok(candles[:i], o, cfg)):
             lo, hi, n = plan_grid(candles[i - cfg["range_lookback_hours"]:i], o, cfg, sim.equity(o))
-            sim.setup(o, lo, hi, n)
-            resets += 1
-            out_since = None
-            paused_until = None
+            per = None
+            if cfg.get("loss_budget_pct"):
+                eq0 = sim.equity(o)
+                res = size_for_loss(lo, hi, n, o, cfg, eq0 * cfg["loss_budget_pct"] / 100,
+                                    eq0, cfg["min_order_usdt"])
+                if res is None:                  # orçamento não comporta um grid viável: fica em caixa
+                    res = (None, None)
+                n, per = res
+            if n:
+                sim.setup(o, lo, hi, n, per)
+                resets += 1
+                out_since = None
+                paused_until = None
         if sim.active:
             sim.on_candle(o, h, l, c)
             eq = sim.equity(c)
@@ -217,6 +253,8 @@ def run_backtest(candles, cfg, capital=None):
                     events.append((t, "recentrado acima"))
             else:
                 out_since = None
+        if not sim.active:
+            cash_hours += 1
         eq = sim.equity(c)
         peak = max(peak, eq)
         worst_dd = max(worst_dd, 1 - eq / peak)
@@ -241,6 +279,7 @@ def run_backtest(candles, cfg, capital=None):
         "stoplosses": stoplosses,
         "stopped": stopped,
         "days": len(curve) / 24,
+        "cash_pct": cash_hours / max(len(curve), 1) * 100,
         "events": events,
         "curve": curve,
     }
