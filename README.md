@@ -147,3 +147,16 @@ e abra http://localhost:8080 no navegador.
 Segurança: escuta só em localhost, senha com hash PBKDF2, sessão HttpOnly/SameSite, proteção contra
 CSRF e DNS rebinding, limite de tentativas de login. O painel **não** altera chaves de API nem o modo
 (paper/testnet/live) — isso continua sendo feito por SSH em `/etc/binance-bot.env`.
+
+### Acesso pela internet (HTTPS)
+
+1. **Oracle Cloud** > Networking > VCN > Security Lists > Default > *Add Ingress Rules*, duas regras:
+   origem `0.0.0.0/0`, TCP, porta de destino **80**; e outra igual com a porta **443**.
+2. Na VM: `cd ~/binance-grid-bot && git pull && bash deploy/dashboard_public.sh`
+   (sem argumento usa `IP-COM-TRACOS.sslip.io`; ou passe seu domínio: `bash deploy/dashboard_public.sh meuapp.duckdns.org`).
+3. Acesse o endereço `https://...` que o script mostrar e entre com a senha do painel.
+
+Proteções: HTTPS com certificado válido, cookie `Secure`, limite de 5 tentativas erradas por IP,
+sessão de 12 h. Para restringir ao seu IP: `ALLOW_IPS="SEU.IP.PUBLICO" bash deploy/dashboard_public.sh`.
+Use uma senha longa (frase com 4+ palavras). Para desfazer a exposição pública:
+`sudo systemctl disable --now caddy` (o painel volta a ser acessível só por túnel SSH).

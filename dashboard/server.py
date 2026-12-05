@@ -64,7 +64,7 @@ EDITABLE = {
 
 SESSIONS = {}
 SESS_LOCK = threading.Lock()
-FAILS = []
+FAILS = {}
 PRICE_CACHE = {}
 SCREENER_PROC = {"p": None, "started": None}
 
@@ -381,6 +381,14 @@ class Handler(BaseHTTPRequestHandler):
     def _err(self, code, msg):
         self._send(code, {"error": msg})
 
+    def _client_ip(self):
+        peer = self.client_address[0]
+        if peer in ("127.0.0.1", "::1"):          # só confia no cabeçalho se veio do proxy local
+            fwd = (self.headers.get("X-Forwarded-For") or "").split(",")[0].strip()
+            if fwd:
+                return fwd
+        return peer
+
     def _host_ok(self):
         return (self.headers.get("Host") or "").lower() in self.server.allowed_hosts
 
@@ -455,18 +463,23 @@ class Handler(BaseHTTPRequestHandler):
 
         if path == "/api/login":
             now = time.time()
-            FAILS[:] = [t for t in FAILS if now - t < 60]
-            if len(FAILS) >= 5:
-                return self._err(429, "muitas tentativas; espere 1 minuto")
+            ip = self._client_ip()
+            for k in list(FAILS):
+                FAILS[k] = [t for t in FAILS[k] if now - t < 300]
+                if not FAILS[k]:
+                    del FAILS[k]
+            if len(FAILS.get(ip, [])) >= 5 or sum(len(v) for v in FAILS.values()) >= 40:
+                return self._err(429, "muitas tentativas; espere alguns minutos")
             if not verify_password(str(body.get("password", "")), self.server.pw_hash):
-                FAILS.append(now)
+                FAILS.setdefault(ip, []).append(now)
                 time.sleep(1)
                 return self._err(401, "senha incorreta")
             sid = secrets.token_urlsafe(32)
             with SESS_LOCK:
                 SESSIONS[sid] = now + SESSION_TTL
             return self._send(200, {"ok": True}, extra={
-                "Set-Cookie": f"sid={sid}; HttpOnly; SameSite=Strict; Path=/; Max-Age={SESSION_TTL}"})
+                "Set-Cookie": f"sid={sid}; HttpOnly; SameSite=Strict; Path=/; Max-Age={SESSION_TTL}"
+                              + ("; Secure" if self.server.secure_cookie else "")})
 
         sid = self._session()
         if not sid:
@@ -494,6 +507,7 @@ def main():
     ap.add_argument("--port", type=int, default=8080)
     ap.add_argument("--allow-host", action="append", default=[],
                     help="Host extra aceito no cabeçalho (ex.: meu.dominio:8080)")
+    ap.add_argument("--secure-cookie", action="store_true", help="marca o cookie como Secure (use atrás de HTTPS)")
     ap.add_argument("--hash-password", action="store_true", help="pergunta uma senha e imprime o hash")
     ap.add_argument("--hash-password-env", action="store_true", help="lê a senha de DASH_PW e imprime o hash")
     args = ap.parse_args()
@@ -509,6 +523,7 @@ def main():
     srv = ThreadingHTTPServer((args.host, args.port), Handler)
     srv.daemon_threads = True
     srv.pw_hash = pw_hash
+    srv.secure_cookie = args.secure_cookie
     srv.allowed_hosts = {f"localhost:{args.port}", f"127.0.0.1:{args.port}", f"[::1]:{args.port}",
                          *[h.lower() for h in args.allow_host]}
     if args.host not in ("127.0.0.1", "localhost", "::1"):
