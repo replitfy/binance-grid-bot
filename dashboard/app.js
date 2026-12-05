@@ -240,7 +240,9 @@ const tr = (...cells) => el("tr", {}, ...cells.map((c) => (c instanceof Node ? c
 async function renderTab(force) {
   const box = $("tab-" + activeTab);
   const d = lastStatus && lastStatus.detail;
-  if (activeTab === "orders") {
+  if (activeTab === "ops") {
+    if (force || !box.dataset.loaded) await renderOps(box);
+  } else if (activeTab === "orders") {
     if (!d || !d.orders.length) return box.replaceChildren(el("p", { class: "muted", text: "Nenhuma ordem aberta." }));
     box.replaceChildren(table(["Nível", "Lado", "Preço", "Quantidade", "Valor", "Status"], d.orders.map((o) =>
       tr(o.level, el("td", { class: o.side, text: o.side === "buy" ? "COMPRA" : "VENDA" }), px(o.price), o.qty, usd(o.price * o.qty), o.status))));
@@ -261,6 +263,119 @@ async function renderTab(force) {
   } else if (activeTab === "config") {
     if (force || !box.dataset.loaded) await renderConfig(box);
   }
+}
+
+
+async function renderOps(box) {
+  const j = await api("/api/settings").catch(() => null);
+  if (!j) return;
+  box.dataset.loaded = "1";
+  const cur = j.settings;
+  let mode = cur.mode;
+  const num = (v) => el("input", { type: "number", min: "0", step: "any", value: String(v) });
+
+  // ---- modo
+  const modeBox = el("div", { class: "radios" });
+  const liveBox = el("div", { class: "warnbox hidden" });
+  const confirmInp = el("input", { type: "text", placeholder: j.live_phrase, autocomplete: "off" });
+  const pwInp = el("input", { type: "password", placeholder: "senha do painel", autocomplete: "current-password" });
+  liveBox.append(el("div", { text: "ATENÇÃO: dinheiro real. O robô vai comprar e vender na sua conta Binance e você pode perder dinheiro. " +
+    "Para confirmar, digite a frase abaixo e a senha do painel." }),
+    el("div", { class: "keyrow" }, confirmInp, pwInp));
+  const MODES = [["paper", "Paper (simulado)"], ["testnet", "Testnet (dinheiro de teste)"], ["live", "Real (dinheiro real)"]];
+  const radios = MODES.map(([m, label]) => {
+    const inp = el("input", { type: "radio", name: "mode", value: m });
+    const lab = el("label", { class: m }, inp, " " + label);
+    inp.addEventListener("change", () => { mode = m; paint(); });
+    modeBox.append(lab);
+    return [m, inp, lab];
+  });
+  function paint() {
+    for (const [m, inp, lab] of radios) { inp.checked = m === mode; lab.classList.toggle("on", m === mode); }
+    liveBox.classList.toggle("hidden", mode !== "live");
+  }
+  paint();
+
+  // ---- moedas e capital
+  const total = num(cur.capital_usdt);
+  const slotsBox = el("div");
+  const summary = el("div", { class: "note" });
+  const dl = el("datalist", { id: "sym-list" }, el("option", { value: "auto" }), ...j.suggestions.map((x) => el("option", { value: x })));
+  const rows = [];
+  function addSlot(sym, cap) {
+    const s = el("input", { type: "text", list: "sym-list", value: sym, placeholder: "SOLUSDT ou auto" });
+    const c = num(cap);
+    const row = el("div", { class: "slot" }, s, c);
+    const rm = el("button", { class: "btn small", text: "Remover", onclick: () => { rows.splice(rows.indexOf(entry), 1); row.remove(); sum(); } });
+    row.append(rm);
+    const entry = { s, c };
+    rows.push(entry);
+    slotsBox.append(row);
+    c.addEventListener("input", sum); total.addEventListener("input", sum);
+  }
+  function sum() {
+    const used = rows.reduce((a, r) => a + Number(r.c.value || 0), 0);
+    const t = Number(total.value || 0);
+    summary.textContent = `Alocado ${usd(used)} de ${usd(t)} (mínimo ${usd(j.min_slot, 0)} por moeda). Livre: ${usd(t - used)}`;
+    summary.style.color = used > t ? "var(--red)" : "";
+  }
+  for (const sl of cur.slots) addSlot(sl.symbol, sl.capital);
+  sum();
+  const addBtn = el("button", { class: "btn small", text: "+ Adicionar moeda", onclick: () => {
+    if (rows.length >= j.max_slots) return toast(`Máximo de ${j.max_slots} moedas.`, "bad");
+    addSlot("", j.min_slot); sum();
+  } });
+  const restart = el("input", { type: "checkbox" }); restart.checked = true;
+
+  const saveBtn = el("button", { class: "btn primary", text: "Salvar", onclick: async () => {
+    const body = { mode, capital_usdt: Number(total.value), slots: rows.map((r) => ({ symbol: r.s.value.trim(), capital: Number(r.c.value) })),
+      confirm_text: confirmInp.value, password: pwInp.value };
+    if (mode === "live" && !confirm("Você vai operar com DINHEIRO REAL na sua conta Binance. Confirma?")) return;
+    try {
+      const r = await api("/api/settings", body);
+      toast(r.message, "good");
+      pwInp.value = ""; confirmInp.value = "";
+      if (restart.checked) await act("restart", true);
+      renderOps(box);
+    } catch (e) { toast(e.message, "bad"); }
+  } });
+
+  // ---- chaves
+  const keyCard = (env, title) => {
+    const st = j.keys[env];
+    const status = el("div", { class: st.set ? "okline" : "badline", text: st.set ? `Configurada (final ${st.last4})` : "Não configurada" });
+    const k = el("input", { type: "password", placeholder: "API Key", autocomplete: "off" });
+    const sec = el("input", { type: "password", placeholder: "Secret Key", autocomplete: "off" });
+    const pw = el("input", { type: "password", placeholder: "senha do painel (obrigatória p/ chave real)", autocomplete: "current-password" });
+    const send = async (remove) => {
+      try {
+        const r = await api("/api/keys", { env, key: k.value, secret: sec.value, password: pw.value, remove });
+        k.value = sec.value = pw.value = "";
+        toast(r.message + (r.warnings && r.warnings.length ? " Aviso: " + r.warnings.join(" ") : ""), "good");
+        renderOps(box);
+      } catch (e) { toast(e.message, "bad"); }
+    };
+    return el("div", { class: "sect" }, el("h3", { text: title }), status,
+      el("div", { class: "keyrow" }, k, sec, env === "live" ? pw : null),
+      el("div", { class: "inline" },
+        el("button", { class: "btn small primary", text: "Validar e salvar", onclick: () => send(false) }),
+        st.set ? el("button", { class: "btn small", text: "Remover", onclick: () => { if (confirm("Remover esta chave?")) send(true); } }) : null));
+  };
+
+  box.replaceChildren(
+    el("div", { class: "sect" }, el("h3", { text: "Modo de operação" }), modeBox, liveBox,
+      el("p", { class: "note", text: "Para trocar de modo ou remover uma moeda com grid ativo, faça antes a Parada segura." })),
+    el("div", { class: "sect" }, el("h3", { text: "Moedas e limite de investimento" }),
+      el("div", { class: "field" }, el("label", { text: "Capital total máximo (USDT)" }), total),
+      el("p", { class: "note", text: "Cada moeda opera só com o capital definido abaixo. Use 'auto' para o robô escolher a melhor moeda apta. " +
+        "Capital pequeno por moeda = menos níveis no grid." }),
+      slotsBox, dl, el("div", { class: "inline" }, addBtn), summary),
+    el("div", { class: "inline" }, saveBtn,
+      el("label", { class: "inline" }, restart, el("span", { text: "reiniciar o robô ao salvar" }))),
+    el("h3", { text: "Chaves de API da Binance (só escrita)" }),
+    el("p", { class: "note", text: "Crie a chave com só 'Leitura' e 'Spot Trading', SEM saque, e restrinja ao IP da VM. " +
+      "O painel valida a chave na Binance e recusa chaves com saque. Ela nunca é exibida de volta." }),
+    keyCard("testnet", "Testnet"), keyCard("live", "Real (dinheiro real)"));
 }
 
 async function renderScreener(box) {

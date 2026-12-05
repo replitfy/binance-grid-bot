@@ -28,10 +28,13 @@ import csv
 import datetime
 import json
 import os
+import subprocess
 import sys
+import threading
 import time
 import uuid
 
+import settings
 from backtest import HERE, geometric_levels, load_config, plan_grid, trend_ok
 from binance_api import (LIVE_URL, PUBLIC_DATA_URL, TESTNET_URL, BinanceAPI,
                          BinanceError, SymbolFilters)
@@ -286,7 +289,7 @@ class GridBot:
 
     def log(self, msg):
         ts = datetime.datetime.fromtimestamp(self.ex.now()).strftime("%d/%m %H:%M:%S")
-        line = f"[{ts}] {msg}"
+        line = f"[{ts}] [{self.symbol}] {msg}"
         if not self.quiet:
             print(line, flush=True)
         with open(self.log_path, "a", encoding="utf-8") as f:
@@ -611,14 +614,172 @@ def preflight_live(api, cfg, mode):
     print(f"Saldo livre USDT: {usdt:.2f}. O robô vai usar no máximo {cfg['capital_usdt']}.")
 
 
+def active_symbols(mode):
+    d = os.path.join(HERE, "estado")
+    out = []
+    if os.path.isdir(d):
+        for name in sorted(os.listdir(d)):
+            if name.startswith(mode + "_") and name.endswith(".json"):
+                try:
+                    with open(os.path.join(d, name), encoding="utf-8") as f:
+                        st = json.load(f)
+                except (OSError, ValueError):
+                    continue
+                if st.get("grid_active") and not st.get("stopped"):
+                    out.append(st["symbol"])
+    return out
+
+
+def _screener_pick(claimed):
+    """Roda o screener e devolve a melhor moeda apta que ainda não está em uso (ou None)."""
+    try:
+        subprocess.run([sys.executable, os.path.join(HERE, "screener.py")], check=True, timeout=600,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except Exception as e:
+        print(f"Screener falhou ({e}).", flush=True)
+    path = os.path.join(HERE, "resultados", "screener.csv")
+    if not os.path.exists(path):
+        return None
+    with open(path, encoding="utf-8") as f:
+        rows = list(csv.DictReader(f))
+    ok = [r for r in rows if r["can_start_now"] == "True" and r["hit_max_dd"] == "False"
+          and r["symbol"] not in claimed]
+    ok.sort(key=lambda r: float(r["grid_ret_pct"]), reverse=True)
+    return ok[0]["symbol"] if ok else None
+
+
+def run_from_settings():
+    """Roda todas as moedas de bot_settings.json em um único processo."""
+    cfg = load_config()
+    s = settings.load()
+    mode, slots = s["mode"], s["slots"]
+    total = sum(x["capital"] for x in slots)
+
+    def say(msg):
+        print(f"[{datetime.datetime.now():%d/%m %H:%M:%S}] {msg}", flush=True)
+
+    if mode == "live" and not s.get("live_confirmed"):
+        say("Modo live não foi confirmado no painel. Nada será operado. Confirme em Operação > Salvar.")
+        return
+    public = BinanceAPI(PUBLIC_DATA_URL)
+    api = None
+    if mode in ("testnet", "live"):
+        key, secret = settings.get_keys(mode)
+        if not key or not secret:
+            say(f"Chaves de API do modo {mode} não cadastradas. Cadastre em Operação > Chaves de API.")
+            return
+        api = BinanceAPI(TESTNET_URL if mode == "testnet" else LIVE_URL, key, secret)
+        if not active_symbols(mode):
+            while True:
+                try:
+                    preflight_live(api, dict(cfg, capital_usdt=total), mode)
+                    break
+                except SystemExit as e:
+                    say(f"{e} Nova tentativa em 10 min (ou ajuste no painel e reinicie).")
+                    time.sleep(600)
+                except Exception as e:
+                    say(f"Falha ao validar a conta: {e}. Nova tentativa em 1 min.")
+                    time.sleep(60)
+
+    def make_bot(symbol, capital):
+        c = dict(cfg, capital_usdt=capital)
+        ex = LiveExchange(api, symbol, c) if api else PaperExchange(public, symbol, c, capital)
+        return GridBot(ex, c, mode, symbol)
+
+    explicit = {x["symbol"] for x in slots if x["symbol"] != "auto"}
+    claimed = set(explicit)
+    resume = [sym for sym in active_symbols(mode) if sym not in explicit]
+    runners = []
+    for sl in slots:
+        r = {"slot": sl, "bot": None, "next_try": 0.0, "thread": None, "result": None, "dead": False}
+        if sl["symbol"] == "auto" and resume:
+            sym = resume.pop(0)
+            claimed.add(sym)
+            sl = dict(sl, symbol=sym)
+        if sl["symbol"] != "auto":
+            r["slot"] = sl
+        runners.append(r)
+
+    say(f"Iniciando [{mode}] com {len(runners)} moeda(s), capital total ${total:.2f}: "
+        + ", ".join(f"{r['slot']['symbol']} ${r['slot']['capital']:.0f}" for r in runners))
+    resolving = {"busy": False}
+
+    def resolve(r):
+        sym = _screener_pick(set(claimed))
+        r["result"] = sym or ""
+        resolving["busy"] = False
+
+    try:
+        while True:
+            now = time.time()
+            stop_requested = os.path.exists(STOP_FILE)
+            alive = False
+            for r in runners:
+                if r["dead"]:
+                    continue
+                b = r["bot"]
+                if b is None:
+                    if stop_requested:
+                        r["dead"] = True
+                        continue
+                    alive = True
+                    sym = r["slot"]["symbol"]
+                    if sym != "auto":
+                        if now >= r["next_try"]:
+                            try:
+                                r["bot"] = make_bot(sym, r["slot"]["capital"])
+                            except Exception as e:
+                                say(f"{sym}: não consegui iniciar ({e}); nova tentativa em 1 min")
+                                r["next_try"] = now + 60
+                    elif r["result"] is not None:
+                        pick, r["result"] = r["result"], None
+                        if pick and pick not in claimed:
+                            claimed.add(pick)
+                            try:
+                                r["bot"] = make_bot(pick, r["slot"]["capital"])
+                                r["slot"] = dict(r["slot"], symbol=pick)
+                            except Exception as e:
+                                claimed.discard(pick)
+                                say(f"{pick}: não consegui iniciar ({e})")
+                                r["next_try"] = now + 300
+                        else:
+                            say("Nenhuma moeda apta agora (mercado em queda). Nova checagem em 1 hora.")
+                            r["next_try"] = now + 3600
+                    elif now >= r["next_try"] and not resolving["busy"] and not (r["thread"] and r["thread"].is_alive()):
+                        resolving["busy"] = True
+                        say("Procurando moeda apta (screener nas 100 de maior volume)...")
+                        r["thread"] = threading.Thread(target=resolve, args=(r,), daemon=True)
+                        r["thread"].start()
+                    continue
+                try:
+                    if b.step():
+                        alive = True
+                except Exception as e:
+                    b.log(f"Erro no ciclo (vou tentar de novo): {e}")
+                    alive = True
+            if not alive:
+                say("Todos os robôs estão parados.")
+                return
+            time.sleep(cfg["poll_seconds"])
+    except KeyboardInterrupt:
+        for r in runners:
+            if r["bot"]:
+                r["bot"].log("Interrompido (Ctrl+C). Ordens abertas continuam na corretora.")
+                r["bot"].save()
+
+
 def main():
     ap = argparse.ArgumentParser(description="Robô de grid para Binance Spot")
     ap.add_argument("--mode", choices=["replay", "paper", "testnet", "live"], default="paper")
     ap.add_argument("--symbol", default="auto", help="ex.: SOLUSDT, ou 'auto' (melhor do screener)")
     ap.add_argument("--capital", type=float, help="sobrepõe capital_usdt do config.json")
     ap.add_argument("--confirm-live", action="store_true", help="obrigatório no modo live")
+    ap.add_argument("--from-settings", action="store_true",
+                    help="usa bot_settings.json (modo, moedas e capital definidos no painel)")
     ap.add_argument("--status", action="store_true", help="só mostra o estado salvo e sai")
     args = ap.parse_args()
+    if args.from_settings:
+        return run_from_settings()
     cfg = load_config()
     if args.capital:
         cfg["capital_usdt"] = args.capital

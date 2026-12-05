@@ -72,12 +72,14 @@
 
   <section class="panel">
     <nav class="tabs">
+      <button data-tab="ops">Operação</button>
       <button data-tab="orders" class="active">Ordens abertas</button>
       <button data-tab="trades">Operações</button>
       <button data-tab="log">Log</button>
       <button data-tab="screener">Screener</button>
-      <button data-tab="config">Configurações</button>
+      <button data-tab="config">Parâmetros</button>
     </nav>
+    <div id="tab-ops" class="tabc hidden"></div>
     <div id="tab-orders" class="tabc"></div>
     <div id="tab-trades" class="tabc hidden"></div>
     <div id="tab-log" class="tabc hidden"></div>
@@ -85,7 +87,7 @@
     <div id="tab-config" class="tabc hidden"></div>
   </section>
 
-  <footer class="muted">Modo, moeda e chaves de API só mudam por SSH (<code>/etc/binance-bot.env</code>), de propósito.</footer>
+  <footer class="muted">Chaves de API são só de escrita: o painel nunca as exibe de volta.</footer>
 </div>
 
 <div id="toast"></div>

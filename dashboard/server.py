@@ -31,7 +31,9 @@ from urllib.parse import parse_qs, urlparse
 HERE = os.path.dirname(os.path.abspath(__file__))
 BOT_DIR = os.path.dirname(HERE)
 sys.path.insert(0, BOT_DIR)
-from binance_api import PUBLIC_DATA_URL, BinanceAPI  # noqa: E402
+import settings  # noqa: E402
+from binance_api import (LIVE_URL, PUBLIC_DATA_URL, TESTNET_URL, BinanceAPI,  # noqa: E402
+                         BinanceError)
 
 ESTADO = os.path.join(BOT_DIR, "estado")
 CONFIG = os.path.join(BOT_DIR, "config.json")
@@ -148,17 +150,9 @@ def service_info():
             "active_state": props.get("ActiveState"), "sub_state": props.get("SubState"),
             "since": props.get("ActiveEnterTimestamp"), "restarts": props.get("NRestarts"),
             "pid": int(props.get("MainPID") or 0), "mode": None, "symbol": None}
-    if info["pid"]:
-        try:
-            with open(f"/proc/{info['pid']}/cmdline", "rb") as f:
-                parts = f.read().decode(errors="replace").split("\0")
-            for i, a in enumerate(parts):
-                if a == "--mode" and i + 1 < len(parts):
-                    info["mode"] = parts[i + 1]
-                if a == "--symbol" and i + 1 < len(parts):
-                    info["symbol"] = parts[i + 1]
-        except OSError:
-            pass
+    cur = settings.load()
+    info["mode"] = cur["mode"]
+    info["symbol"] = ", ".join(x["symbol"] for x in cur["slots"])
     return info
 
 
@@ -290,6 +284,49 @@ def validate_config(changes):
     return merged
 
 
+# ------------------------------------------------------- operação / chaves
+_SYM_CACHE = {}
+
+
+def check_symbol(sym, cfg):
+    """None se a moeda é válida para o robô; senão a mensagem de erro."""
+    c = _SYM_CACHE.get(sym)
+    if c and time.time() - c[0] < 600:
+        return c[1]
+    err = None
+    try:
+        info = BinanceAPI(PUBLIC_DATA_URL, timeout=6).exchange_info(sym)["symbols"][0]
+        if info["quoteAsset"] != "USDT" or info["status"] != "TRADING" or not info.get("isSpotTradingAllowed"):
+            err = f"{sym} não está negociável em spot contra USDT"
+        elif info["baseAsset"] in cfg.get("exclude_bases", []) or info["baseAsset"] in cfg.get("exclude_stock_tokens", []):
+            err = f"{sym} está na lista de exclusão (stablecoin ou ação tokenizada)"
+    except Exception:
+        err = f"{sym} não foi encontrada na Binance"
+    _SYM_CACHE[sym] = (time.time(), err)
+    return err
+
+
+def active_conflicts(new_mode, slots):
+    explicit = {x["symbol"] for x in slots if x["symbol"] != "auto"}
+    has_auto = any(x["symbol"] == "auto" for x in slots)
+    bad = []
+    for _, st, _ in list_states():
+        if st.get("grid_active") and not st.get("stopped"):
+            if st.get("mode") != new_mode or (st["symbol"] not in explicit and not has_auto):
+                bad.append(f"{st['symbol']} ({st.get('mode')})")
+    return bad
+
+
+def settings_payload():
+    sugg = []
+    if os.path.exists(SCREENER_CSV):
+        with open(SCREENER_CSV, encoding="utf-8", newline="") as f:
+            sugg = [r["symbol"] for r in csv.DictReader(f)]
+    return {"settings": settings.load(), "min_slot": settings.MIN_SLOT_USDT, "max_slots": settings.MAX_SLOTS,
+            "live_phrase": settings.LIVE_PHRASE, "suggestions": sugg,
+            "keys": {"testnet": settings.key_status("testnet"), "live": settings.key_status("live")}}
+
+
 # ------------------------------------------------------------------ ações
 def sudo_systemctl(verb):
     try:
@@ -389,6 +426,25 @@ class Handler(BaseHTTPRequestHandler):
                 return fwd
         return peer
 
+    def _throttled(self, ip):
+        now = time.time()
+        for k in list(FAILS):
+            FAILS[k] = [t for t in FAILS[k] if now - t < 300]
+            if not FAILS[k]:
+                del FAILS[k]
+        return len(FAILS.get(ip, [])) >= 5 or sum(len(v) for v in FAILS.values()) >= 40
+
+    def _step_up(self, body):
+        """Reconfirma a senha do painel em ações sensíveis. Devolve mensagem de erro ou None."""
+        ip = self._client_ip()
+        if self._throttled(ip):
+            return "muitas tentativas; espere alguns minutos"
+        if not verify_password(str(body.get("password", "")), self.server.pw_hash):
+            FAILS.setdefault(ip, []).append(time.time())
+            time.sleep(1)
+            return "senha do painel incorreta"
+        return None
+
     def _host_ok(self):
         return (self.headers.get("Host") or "").lower() in self.server.allowed_hosts
 
@@ -433,6 +489,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, {"rows": rows[::-1]})
             if url.path == "/api/screener":
                 return self._send(200, get_screener())
+            if url.path == "/api/settings":
+                return self._send(200, settings_payload())
             if url.path == "/api/config":
                 cfg = load_config()
                 return self._send(200, {"values": {k: cfg.get(k) for k in EDITABLE},
@@ -464,11 +522,7 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/login":
             now = time.time()
             ip = self._client_ip()
-            for k in list(FAILS):
-                FAILS[k] = [t for t in FAILS[k] if now - t < 300]
-                if not FAILS[k]:
-                    del FAILS[k]
-            if len(FAILS.get(ip, [])) >= 5 or sum(len(v) for v in FAILS.values()) >= 40:
+            if self._throttled(ip):
                 return self._err(429, "muitas tentativas; espere alguns minutos")
             if not verify_password(str(body.get("password", "")), self.server.pw_hash):
                 FAILS.setdefault(ip, []).append(now)
@@ -488,6 +542,67 @@ class Handler(BaseHTTPRequestHandler):
             with SESS_LOCK:
                 SESSIONS.pop(sid, None)
             return self._send(200, {"ok": True}, extra={"Set-Cookie": "sid=; Max-Age=0; Path=/"})
+        if path == "/api/settings":
+            try:
+                s = settings.validate({"mode": body.get("mode"), "capital_usdt": body.get("capital_usdt"),
+                                       "slots": body.get("slots")})
+            except ValueError as e:
+                return self._err(400, str(e))
+            cfg = load_config()
+            errs = [e for e in (check_symbol(x["symbol"], cfg) for x in s["slots"] if x["symbol"] != "auto") if e]
+            if errs:
+                return self._err(400, "; ".join(errs))
+            bad = active_conflicts(s["mode"], s["slots"])
+            if bad:
+                return self._err(400, "Há grid ativo em " + ", ".join(bad) + ". Faça a Parada segura antes de "
+                                 "trocar o modo ou remover essa moeda.")
+            if s["mode"] in ("testnet", "live") and not settings.get_keys(s["mode"])[0]:
+                return self._err(400, f"Cadastre as chaves de API do modo {s['mode']} antes.")
+            if s["mode"] == "live":
+                if body.get("confirm_text") != settings.LIVE_PHRASE:
+                    return self._err(400, f"Para dinheiro real, digite exatamente: {settings.LIVE_PHRASE}")
+                err = self._step_up(body)
+                if err:
+                    return self._err(403, err)
+                s["live_confirmed"] = True
+            settings.save(s)
+            return self._send(200, {"ok": True, "message": "Salvo. Reinicie o serviço para aplicar."})
+        if path == "/api/keys":
+            env = body.get("env")
+            if env not in ("testnet", "live"):
+                return self._err(400, "ambiente inválido")
+            if env == "live":
+                err = self._step_up(body)
+                if err:
+                    return self._err(403, err)
+            if body.get("remove"):
+                if settings.load()["mode"] == env:
+                    return self._err(400, "O robô está nesse modo. Troque o modo antes de remover a chave.")
+                settings.remove_keys(env)
+                return self._send(200, {"ok": True, "message": "Chave removida."})
+            key, secret = str(body.get("key", "")).strip(), str(body.get("secret", "")).strip()
+            if not settings.KEY_RE.match(key) or not settings.KEY_RE.match(secret):
+                return self._err(400, "Chave ou segredo com formato inválido (só letras e números).")
+            api = BinanceAPI(TESTNET_URL if env == "testnet" else LIVE_URL, key, secret, timeout=10)
+            warnings = []
+            try:
+                api.sync_time()
+                api.account()
+                if env == "live":
+                    r = api.api_restrictions()
+                    if r.get("enableWithdrawals"):
+                        return self._err(400, "RECUSADA: esta chave permite SAQUE. Crie outra chave sem essa permissão.")
+                    if not r.get("enableSpotAndMarginTrading"):
+                        return self._err(400, "A chave não tem permissão de Spot Trading.")
+                    if not r.get("ipRestrict"):
+                        warnings.append("A chave não está restrita por IP. Restrinja ao IP da VM na Binance.")
+            except BinanceError as e:
+                return self._err(400, f"A Binance recusou a chave: {e.msg} (código {e.code})")
+            except Exception:
+                return self._err(400, "Não consegui falar com a Binance para validar a chave.")
+            settings.set_keys(env, key, secret)
+            return self._send(200, {"ok": True, "message": "Chave validada e salva.", "warnings": warnings,
+                                    "status": settings.key_status(env)})
         if path == "/api/action":
             ok, msg = do_action(body)
             return self._send(200 if ok else 400, {"ok": ok, "message": msg} if ok else {"error": msg})

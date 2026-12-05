@@ -160,3 +160,15 @@ Proteções: HTTPS com certificado válido, cookie `Secure`, limite de 5 tentati
 sessão de 12 h. Para restringir ao seu IP: `ALLOW_IPS="SEU.IP.PUBLICO" bash deploy/dashboard_public.sh`.
 Use uma senha longa (frase com 4+ palavras). Para desfazer a exposição pública:
 `sudo systemctl disable --now caddy` (o painel volta a ser acessível só por túnel SSH).
+
+## Operação pelo painel (modo, moedas, capital e chaves)
+
+Aba **Operação** do painel:
+- **Modo:** paper, testnet ou real. O modo real exige digitar `OPERAR COM DINHEIRO REAL` e a senha do painel.
+- **Moedas e capital:** até 6 moedas, cada uma com seu capital (mínimo 25 USDT), dentro de um capital total máximo.
+  `auto` deixa o robô escolher a melhor moeda apta. Moedas inexistentes, stablecoins e ações tokenizadas são recusadas.
+- **Chaves de API:** o painel valida a chave na Binance antes de salvar e **recusa chaves com permissão de saque**.
+  Ficam em `secrets.json` (permissão 600, fora do git) e **nunca são exibidas de volta**.
+- Para trocar de modo ou remover uma moeda com grid ativo, faça antes a **Parada segura**.
+
+Atualizar a VM para esta versão: `bash deploy/update.sh` (migra o serviço e mantém o modo atual).

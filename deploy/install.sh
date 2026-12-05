@@ -37,8 +37,8 @@ Wants=network-online.target
 Type=simple
 User=$USER_NAME
 WorkingDirectory=$DIR
-EnvironmentFile=$ENV_FILE
-ExecStart=/bin/sh -c 'exec $DIR/.venv/bin/python bot.py \$BOT_ARGS'
+EnvironmentFile=-$ENV_FILE
+ExecStart=$DIR/.venv/bin/python bot.py --from-settings
 Restart=on-failure
 RestartSec=15
 # STOP manual: o robô encerra sozinho e NÃO deve ser reiniciado

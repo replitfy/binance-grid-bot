@@ -3,3 +3,5 @@ STOP
 __pycache__/
 *.pyc
 .env
+bot_settings.json
+secrets.json
