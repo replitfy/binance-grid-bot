@@ -382,7 +382,7 @@ async function renderOps(box) {
 const pct = (v) => (v >= 0 ? "+" : "") + v.toFixed(2) + "%";
 const SCR_COLS = [
   { k: "symbol", l: "Moeda", str: true, t: "Par negociado contra o USDT (dólar digital). Ex.: SOLUSDT = Solana." },
-  { k: "volume_24h_musd", l: "Volume 24h", f: (v) => "$" + v.toLocaleString("pt-BR") + " mi",
+  { k: "volume_24h_musd", l: "Volume 24h (US$ mi)", f: (v) => v.toLocaleString("pt-BR"),
     t: "Quanto foi negociado nas últimas 24 horas, em milhões de dólares. Mais volume = mais gente negociando, então as ordens do robô são executadas com facilidade." },
   { k: "grid_ret_pct", l: "Grid", f: pct, color: true,
     t: "Resultado simulado do robô nos últimos ~33 dias, com as regras atuais e já descontadas as taxas. Positivo = teria lucrado. É a coluna mais importante." },
@@ -468,7 +468,7 @@ function drawScreener(box) {
   })));
   box.replaceChildren(head,
     el("p", { class: "note", text: "Backtest de ~33 dias com as regras atuais. Clique no título de uma coluna para ordenar e passe o mouse no (i) para ver o que ela significa." }),
-    el("div", { class: "scroll" }, el("table", {}, el("thead", {}, tr0), el("tbody", {}, ...body))));
+    el("div", { class: "scroll" }, el("table", { class: "dense" }, el("thead", {}, tr0), el("tbody", {}, ...body))));
 }
 
 async function renderScreener(box) {

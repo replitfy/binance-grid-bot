@@ -6,7 +6,7 @@ body{margin:0;background:var(--bg);color:var(--text);font:14px/1.45 system-ui,-a
 code{background:#0b0f14;padding:1px 5px;border-radius:4px}
 h1{font-size:18px;margin:0}
 h2{font-size:14px;margin:0 0 10px;color:var(--muted);font-weight:600;text-transform:uppercase;letter-spacing:.04em}
-#app{max-width:1150px;margin:0 auto;padding:14px}
+#app{max-width:1400px;margin:0 auto;padding:14px}
 header{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:10px;margin-bottom:12px}
 .title{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
 .head-right{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
@@ -78,3 +78,8 @@ th .arrow{display:inline-block;min-width:10px;font-size:10px;color:var(--blue)}
 .tipicon{display:inline-block;width:15px;height:15px;line-height:14px;text-align:center;border:1px solid var(--muted);border-radius:50%;font-size:10px;font-style:italic;font-weight:700;color:var(--muted);cursor:help;margin-left:2px;vertical-align:middle}
 .tipicon:hover,.tipicon:focus{color:var(--text);border-color:var(--blue);background:#12263d;outline:none}
 #tip{position:fixed;z-index:50;max-width:290px;background:#0b0f14;border:1px solid var(--blue);color:var(--text);padding:9px 12px;border-radius:8px;font-size:12.5px;line-height:1.45;font-weight:400;text-transform:none;letter-spacing:0;box-shadow:0 6px 24px rgba(0,0,0,.5);pointer-events:none}
+
+table.dense{font-size:12.5px}
+table.dense th,table.dense td{padding:5px 6px;white-space:nowrap}
+table.dense th{white-space:normal;vertical-align:bottom;line-height:1.25}
+table.dense th:first-child,table.dense td:first-child{position:sticky;left:0;background:var(--panel);z-index:1}
