@@ -1,0 +1,13 @@
+RELATÓRIO 7 dias | modo paper | gerado 2026-12-06 02:13
+Parâmetros: grid_step_pct=0.8, min_range_pct=4, max_range_pct=12, stop_loss_pct=5, max_drawdown_pct=15, max_drop_24h_pct=5, loss_budget_pct=0, news_mode=1, news_veto_risk=7, fee_paid_in_bnb=False, trend_ema_hours=72
+Carteira: sem registros no período.
+
+POR MOEDA
+  nenhuma operação registrada (robô ficou em caixa).
+
+DECISÕES DO SELETOR (journal, 0 linhas)
+  rodadas: 0 | sem candidata: 0
+  stop-loss: 0 linhas
+  grids recusados (orçamento de perda): 0 linhas
+  drawdown máximo: 0 linhas
+  falhas da LLM/notícias: 0 linhas
