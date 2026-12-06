@@ -1,4 +1,4 @@
-:root{--bg:#0f1318;--panel:#171d25;--line:#263040;--text:#e6ebf2;--muted:#8a96a8;--green:#2ecc71;--red:#ff5c5c;--yellow:#f1c40f;--blue:#4da3ff}
+:root{--bg:#0f1318;--panel:#171d25;--line:#263040;--text:#e6ebf2;--muted:#8a96a8;--green:#2ecc71;--red:#ff5c5c;--yellow:#f1c40f;--blue:#4da3ff;--orange:#ff9f43}
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--text);font:14px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
 .hidden{display:none!important}
@@ -43,7 +43,7 @@ th,td{padding:6px 8px;text-align:right;border-bottom:1px solid var(--line);white
 th:first-child,td:first-child{text-align:left}
 th{color:var(--muted);font-weight:600}
 .scroll{overflow-x:auto}
-.buy{color:var(--green)}.sell{color:var(--red)}
+.buy{color:var(--green)}.sell{color:var(--orange)}
 pre.log{background:#0b0f14;border-radius:8px;padding:10px;max-height:420px;overflow:auto;font:12px/1.5 ui-monospace,Menlo,Consolas,monospace;white-space:pre-wrap;margin:0}
 .form-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:10px}
 .field label{display:block;font-size:12px;color:var(--muted);margin-bottom:3px}
@@ -98,10 +98,10 @@ tr.stale td{opacity:.5}
 tbody tr{cursor:default}#tab-wallet tbody tr{cursor:pointer}#tab-wallet tbody tr:hover td{background:#1c2430}
 .g-buy,.g-sell{position:absolute;top:0;bottom:0}
 .g-buy{background:#14532d;border-radius:6px 0 0 6px}
-.g-sell{background:#6b1d1d;border-radius:0 6px 6px 0}
+.g-sell{background:#7a420c;border-radius:0 6px 6px 0}
 .g-tick{position:absolute;top:5px;bottom:5px;width:2px;margin-left:-1px;border-radius:1px}
-.g-tick.buy{background:#2ecc71}.g-tick.sell{background:#ff7b7b}
+.g-tick.buy{background:#2ecc71}.g-tick.sell{background:var(--orange)}
 .g-legend{font-size:12px;color:var(--muted);margin-top:6px}
 .lg{display:inline-block;width:10px;height:10px;border-radius:2px;margin:0 3px 0 10px;vertical-align:middle}
-.lg.buy{background:#14532d;border:1px solid #2ecc71}.lg.sell{background:#6b1d1d;border:1px solid #ff7b7b}
+.lg.buy{background:#14532d;border:1px solid #2ecc71}.lg.sell{background:#7a420c;border:1px solid var(--orange)}
 .lg.stop{background:var(--red);width:3px}.lg.px{background:var(--yellow);width:4px}
