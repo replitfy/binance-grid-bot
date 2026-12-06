@@ -88,3 +88,4 @@ tr.mark td{font-weight:700;border-top:1px solid var(--line)}
 tr.m-top td{background:#12263d;color:var(--blue)}
 tr.m-now td{background:#3a3210;color:var(--yellow)}
 tr.m-stop td{background:#3b1717;color:var(--red)}
+td.wrap{white-space:normal;text-align:left;min-width:180px;max-width:420px}

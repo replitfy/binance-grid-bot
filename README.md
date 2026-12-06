@@ -172,3 +172,9 @@ Aba **Operação** do painel:
 - Para trocar de modo ou remover uma moeda com grid ativo, faça antes a **Parada segura**.
 
 Atualizar a VM para esta versão: `bash deploy/update.sh` (migra o serviço e mantém o modo atual).
+
+## Notícias com LLM (filtro de risco)
+Fontes: CoinDesk, Cointelegraph, Decrypt e anúncios da Binance (listagens e deslistagens).
+A LLM (OpenRouter) só avalia as moedas que o seletor já aprovou e devolve veto/nota de risco; ela não escolhe
+moedas nem manda ordens. Cadastre a chave na aba Operação e ajuste `news_mode` na aba Parâmetros
+(0 = desligado, 1 = só registrar, 2 = vetar). Resultado na aba Notícias e em `estado/news.json`.

@@ -641,7 +641,7 @@ def active_symbols(mode):
     return out
 
 
-def _screener_pick(claimed):
+def _screener_pick(claimed, cfg=None):
     """Roda o screener e escolhe a melhor moeda apta. Devolve (símbolo ou None, resumo da decisão)
     e grava o resumo em estado/selector.json para o painel mostrar o motivo exato."""
     info = {"ts": time.time(), "screener_ok": True, "total": 0, "trend_ok": 0, "dropped_max_dd": [],
@@ -664,6 +664,23 @@ def _screener_pick(claimed):
     info["dropped_claimed"] = [r["symbol"] for r in apt if r["hit_max_dd"] == "False" and r["symbol"] in claimed]
     ok = [r for r in apt if r["hit_max_dd"] == "False" and r["symbol"] not in claimed]
     ok.sort(key=lambda r: float(r["grid_ret_pct"]), reverse=True)
+    info["news_mode"] = int(cfg.get("news_mode", 0)) if cfg else 0
+    info["dropped_news"] = []
+    if ok and info["news_mode"] >= 1:
+        try:
+            import news
+            try:
+                with open(os.path.join(HERE, "resultados", "coin_names.json"), encoding="utf-8") as f:
+                    raw = json.load(f).get("names", {})
+            except (OSError, ValueError, AttributeError):
+                raw = {}
+            names = {r["symbol"]: raw.get(r["symbol"][:-4]) for r in ok}
+            rev = news.review([r["symbol"] for r in ok[:10]], cfg, names, log=lambda m: print(m, flush=True))
+            if info["news_mode"] >= 2:
+                info["dropped_news"] = [r["symbol"] for r in ok if rev.get(r["symbol"], {}).get("blocked")]
+                ok = [r for r in ok if r["symbol"] not in info["dropped_news"]]
+        except Exception as e:
+            print(f"Notícias falhou ({e}); seguindo sem o filtro.", flush=True)
     info["candidates"] = [r["symbol"] for r in ok]
     info["chosen"] = ok[0]["symbol"] if ok else None
     if not ok:
@@ -685,6 +702,8 @@ def selector_summary(info):
         txt += f" | {len(info['dropped_max_dd'])} descartadas por terem atingido a perda máxima no backtest"
     if info["dropped_claimed"]:
         txt += f" | {len(info['dropped_claimed'])} já em uso"
+    if info.get("dropped_news"):
+        txt += f" | {len(info['dropped_news'])} vetadas por notícias ({', '.join(x[:-4] for x in info['dropped_news'][:5])})"
     txt += f" | candidatas: {len(info['candidates'])}"
     return txt
 
@@ -746,7 +765,7 @@ def run_from_settings():
     resolving = {"busy": False}
 
     def resolve(r):
-        sym, info = _screener_pick(set(claimed))
+        sym, info = _screener_pick(set(claimed), cfg)
         r["info"] = info
         r["result"] = sym or ""
         resolving["busy"] = False

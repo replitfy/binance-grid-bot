@@ -62,6 +62,8 @@ EDITABLE = {
     "out_of_range_hours": ("int", 1, 72, "Horas acima da faixa antes de recentrar"),
     "report_every_minutes": ("int", 1, 240, "Resumo no log a cada (minutos)"),
     "fee_paid_in_bnb": ("bool", None, None, "Taxas pagas em BNB (desconto 25%)"),
+    "news_mode": ("int", 0, 2, "Notícias com LLM: 0 = desligado, 1 = só registrar, 2 = vetar moedas de risco alto"),
+    "news_veto_risk": ("int", 1, 10, "Nota de risco (0-10) a partir da qual a moeda é vetada"),
     "loss_budget_pct": ("float", 0, 10, "Orçamento de perda por grid (% do capital; 0 = desligado)"),
 }
 
@@ -423,7 +425,8 @@ def settings_payload():
             sugg = [r["symbol"] for r in csv.DictReader(f)]
     return {"settings": settings.load(), "min_slot": settings.MIN_SLOT_USDT, "max_slots": settings.MAX_SLOTS,
             "live_phrase": settings.LIVE_PHRASE, "suggestions": sugg, "names": names_for(sugg),
-            "keys": {"testnet": settings.key_status("testnet"), "live": settings.key_status("live")}}
+            "keys": {"testnet": settings.key_status("testnet"), "live": settings.key_status("live"),
+                     "openrouter": settings.key_status("openrouter")}}
 
 
 # ------------------------------------------------------------------ ações
@@ -588,6 +591,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, {"rows": rows[::-1]})
             if url.path == "/api/trades-all":
                 return self._send(200, {"rows": get_all_trades()})
+            if url.path == "/api/news":
+                nw = read_optional("news.json")
+                return self._send(200, {"news": nw, "names": names_for(list((nw or {}).get("items", {})))})
             if url.path == "/api/portfolio":
                 return self._send(200, {"points": get_portfolio_points()})
             if url.path == "/api/screener":
@@ -672,6 +678,24 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, {"ok": True, "message": "Salvo. Reinicie o serviço para aplicar."})
         if path == "/api/keys":
             env = body.get("env")
+            if env == "openrouter":
+                if body.get("remove"):
+                    settings.remove_keys("openrouter")
+                    return self._send(200, {"ok": True, "message": "Chave removida."})
+                key = str(body.get("key", "")).strip()
+                if not settings.OR_KEY_RE.match(key):
+                    return self._err(400, "Chave com formato inválido.")
+                try:
+                    import requests
+                    r = requests.get("https://openrouter.ai/api/v1/auth/key", timeout=10,
+                                     headers={"Authorization": "Bearer " + key})
+                    if r.status_code != 200:
+                        return self._err(400, "O OpenRouter recusou a chave.")
+                except Exception:
+                    return self._err(400, "Não consegui falar com o OpenRouter para validar a chave.")
+                settings.set_keys("openrouter", key, "")
+                return self._send(200, {"ok": True, "message": "Chave validada e salva.", "warnings": [],
+                                        "status": settings.key_status("openrouter")})
             if env not in ("testnet", "live"):
                 return self._err(400, "ambiente inválido")
             if env == "live":

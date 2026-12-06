@@ -21,6 +21,7 @@ MAX_SLOTS = 6
 LIVE_PHRASE = "OPERAR COM DINHEIRO REAL"
 SYMBOL_RE = re.compile(r"^[A-Z0-9]{2,20}USDT$")
 KEY_RE = re.compile(r"^[A-Za-z0-9]{16,128}$")
+OR_KEY_RE = re.compile(r"^[A-Za-z0-9_\-]{20,200}$")
 
 DEFAULTS = {"mode": "paper", "capital_usdt": 100.0,
             "slots": [{"symbol": "auto", "capital": 100.0}], "live_confirmed": False}
@@ -121,5 +122,8 @@ def get_keys(mode):
 
 
 def key_status(env):
-    k, _ = get_keys(env)
+    if env == "openrouter":
+        k = os.environ.get("OPENROUTER_API_KEY") or (load_secrets().get("openrouter") or {}).get("key")
+    else:
+        k, _ = get_keys(env)
     return {"set": bool(k), "last4": k[-4:] if k else None}

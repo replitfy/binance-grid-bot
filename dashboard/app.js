@@ -297,6 +297,8 @@ async function renderTab(force) {
     if (atBottom || force) pre.scrollTop = pre.scrollHeight;
   } else if (activeTab === "screener") {
     if (force || !box.dataset.loaded) await renderScreener(box);
+  } else if (activeTab === "news") {
+    await renderNews(box);
   } else if (activeTab === "config") {
     if (force || !box.dataset.loaded) await renderConfig(box);
   }
@@ -379,10 +381,12 @@ async function renderOps(box) {
 
   // ---- chaves
   const keyCard = (env, title) => {
+    const one = env === "openrouter";
     const st = j.keys[env];
     const status = el("div", { class: st.set ? "okline" : "badline", text: st.set ? `Configurada (final ${st.last4})` : "Não configurada" });
     const k = el("input", { type: "password", placeholder: "API Key", autocomplete: "off" });
     const sec = el("input", { type: "password", placeholder: "Secret Key", autocomplete: "off" });
+    if (one) k.placeholder = "Chave do OpenRouter (sk-or-...)";
     const pw = el("input", { type: "password", placeholder: "senha do painel (obrigatória p/ chave real)", autocomplete: "current-password" });
     const send = async (remove) => {
       try {
@@ -393,7 +397,7 @@ async function renderOps(box) {
       } catch (e) { toast(e.message, "bad"); }
     };
     return el("div", { class: "sect" }, el("h3", { text: title }), status,
-      el("div", { class: "keyrow" }, k, sec, env === "live" ? pw : null),
+      el("div", { class: "keyrow" }, k, one ? null : sec, env === "live" ? pw : null),
       el("div", { class: "inline" },
         el("button", { class: "btn small primary", text: "Validar e salvar", onclick: () => send(false) }),
         st.set ? el("button", { class: "btn small", text: "Remover", onclick: () => { if (confirm("Remover esta chave?")) send(true); } }) : null));
@@ -412,7 +416,10 @@ async function renderOps(box) {
     el("h3", { text: "Chaves de API da Binance (só escrita)" }),
     el("p", { class: "note", text: "Crie a chave com só 'Leitura' e 'Spot Trading', SEM saque, e restrinja ao IP da VM. " +
       "O painel valida a chave na Binance e recusa chaves com saque. Ela nunca é exibida de volta." }),
-    keyCard("testnet", "Testnet"), keyCard("live", "Real (dinheiro real)"));
+    keyCard("testnet", "Testnet"), keyCard("live", "Real (dinheiro real)"),
+    el("h3", { text: "Notícias com LLM (OpenRouter)" }),
+    el("p", { class: "note", text: "A chave fica só na VM e nunca é exibida de volta. Depois de salvar, ligue o parâmetro 'Notícias com LLM' na aba Parâmetros (1 = só registrar, 2 = vetar moedas de risco alto)." }),
+    keyCard("openrouter", "OpenRouter"));
 }
 
 // ---------------------------------------------------------------- screener
@@ -516,14 +523,36 @@ function drawScreener(box) {
     el("div", { class: "scroll" }, el("table", { class: "dense" }, el("thead", {}, tr0), el("tbody", {}, ...body))));
 }
 
-function coinCell(symbol) {
+function coinCell(symbol, name) {
   const tk = symbol.replace("USDT", "");
-  const nm = scrData && scrData.names && scrData.names[symbol];
+  const nm = name || (scrData && scrData.names && scrData.names[symbol]);
   const tip = !nm ? tk : nm.toUpperCase() === tk.toUpperCase() ? nm : `${nm} (${tk})`;
   const td = el("td", { class: "coin", text: symbol });
   td.addEventListener("mouseenter", () => showTip(td, tip));
   td.addEventListener("mouseleave", hideTip);
   return td;
+}
+
+async function renderNews(box) {
+  const j = await api("/api/news").catch(() => null);
+  if (!j) return;
+  const n = j.news;
+  if (!n) return box.replaceChildren(el("p", { class: "muted", text: "Ainda sem análise. Ela roda junto com o seletor (a cada hora) e só para moedas aprovadas pelo filtro de tendência. Precisa da chave do OpenRouter (aba Operação) e do parâmetro de notícias ligado (aba Parâmetros)." }));
+  const hh = new Date(n.ts * 1000).toLocaleString("pt-BR");
+  const errs = Object.keys(n.errors || {});
+  const items = Object.entries(n.items).sort((a, b) => b[1].risk - a[1].risk);
+  const rows = items.map(([sym, it]) => {
+    const td = coinCell(sym, j.names && j.names[sym]);
+    return el("tr", {}, td, el("td", { class: it.blocked ? "neg" : "pos", text: it.blocked ? "VETO" : "ok" }),
+      el("td", { text: String(it.risk) }), el("td", { text: it.source }),
+      el("td", { class: "wrap", text: it.reason }), el("td", { class: "wrap muted", text: (it.headlines || []).slice(0, 3).join("  •  ") }));
+  });
+  box.replaceChildren(
+    el("p", { class: "note", text: `Última análise: ${hh} | ${n.n_headlines} manchetes de CoinDesk, Cointelegraph, Decrypt e anúncios da Binance | modelo ${n.model} | chamadas hoje: ${n.calls}` +
+      (errs.length ? ` | fontes com falha: ${errs.join(", ")}` : "") + `. Veto = a LLM vetou ou a nota de risco chegou a ${n.risk_cut}. A LLM só filtra risco; não escolhe moedas nem manda ordens.` }),
+    el("div", { class: "scroll" }, el("table", { class: "dense" },
+      el("thead", {}, el("tr", {}, ...["Par", "Resultado", "Risco", "Origem", "Motivo", "Manchetes"].map((h) => el("th", { text: h })))),
+      el("tbody", {}, ...rows))));
 }
 
 async function renderScreener(box) {

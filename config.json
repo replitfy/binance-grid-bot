@@ -71,5 +71,9 @@
     "SPYB",
     "HOODB"
   ],
-  "loss_budget_pct": 0
+  "loss_budget_pct": 0,
+  "news_mode": 1,
+  "news_veto_risk": 7,
+  "news_model": "anthropic/claude-haiku-5.5",
+  "news_max_calls_per_day": 100
 }
