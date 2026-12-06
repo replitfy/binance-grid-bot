@@ -384,13 +384,27 @@ def do_archive(body):
     return False, "ação inválida"
 
 
+def counted_states(states):
+    keys = {r["key"] for r in build_wallet(states)["rows"] if r["counted"]}
+    return [(k, st, mt) for k, st, mt in states if k in keys]
+
+
+def get_equity_all():
+    return [{"key": k, "symbol": st["symbol"], "capital": st["capital"], "points": get_equity(k)}
+            for k, st, _ in sorted(counted_states(list_states()), key=lambda x: x[1]["symbol"])]
+
+
+ALL_KEY = "__all__"
+
+
 def build_status(key):
     cfg = load_config()
     states = list_states()
+    all_mode = key == ALL_KEY
     chosen = None
-    if key:
+    if key and not all_mode:
         chosen = next((s for s in states if s[0] == key), None)
-    if chosen is None:
+    if chosen is None and not all_mode:
         chosen = next((s for s in states if s[1].get("grid_active") and not s[1].get("stopped")), None) \
             or (states[0] if states else None)
     return {
@@ -399,8 +413,10 @@ def build_status(key):
         "stop_file": os.path.exists(STOP_FILE),
         "states": [{"key": k, "mode": st.get("mode"), "symbol": st["symbol"], "stopped": st["stopped"],
                     "grid_active": st["grid_active"], "mtime": mt} for k, st, mt in states],
-        "selected": chosen[0] if chosen else None,
-        "detail": build_detail(chosen[0], chosen[1], cfg) if chosen else None,
+        "selected": ALL_KEY if all_mode else (chosen[0] if chosen else None),
+        "detail": build_detail(chosen[0], chosen[1], cfg) if chosen and not all_mode else None,
+        "details": [build_detail(k, st, cfg) for k, st, _ in sorted(counted_states(states), key=lambda x: x[1]["symbol"])]
+        if all_mode else None,
         "wallet": build_wallet(states),
         "selector": read_optional("selector.json"),
         "portfolio": read_optional(f"portfolio-{settings.load()['mode']}.json"),
@@ -765,6 +781,8 @@ class Handler(BaseHTTPRequestHandler):
             if url.path == "/api/news":
                 nw = read_optional("news.json")
                 return self._send(200, {"news": nw, "names": names_for(list((nw or {}).get("items", {})))})
+            if url.path == "/api/equity-all":
+                return self._send(200, {"series": get_equity_all()})
             if url.path == "/api/portfolio":
                 return self._send(200, {"points": get_portfolio_points()})
             if url.path == "/api/screener":

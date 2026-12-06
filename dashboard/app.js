@@ -1,6 +1,7 @@
 "use strict";
 const $ = (id) => document.getElementById(id);
-let selectedKey = "";
+const ALL = "__all__";
+let selectedKey = localStorage.getItem("sel") || "";
 let activeTab = "wallet";
 let timer = null;
 let lastStatus = null;
@@ -78,15 +79,24 @@ async function refresh() {
   try { s = await api("/api/status?key=" + encodeURIComponent(selectedKey)); }
   catch (e) { if (e.message !== "auth") $("updated").textContent = "sem conexão: " + e.message; return; }
   lastStatus = s;
+  // primeira vez com mais de uma moeda operando: abre direto em "Todas as moedas"
+  if (!localStorage.getItem("sel") && selectedKey !== ALL && s.wallet && s.wallet.rows.filter((r) => r.counted).length > 1) {
+    selectedKey = ALL; localStorage.setItem("sel", ALL);
+    return refresh();
+  }
   $("login").classList.add("hidden");
   $("app").classList.remove("hidden");
   renderHeader(s);
-  renderCards(s.detail, s.portfolio);
-  renderGauge(s.detail);
-  if (s.detail) {
+  renderCards(s.detail, s.portfolio, s.details);
+  renderGauge(s.detail, s.details);
+  if (s.details) {
+    drawMulti();
+  } else if (s.detail) {
+    $("chart-legend").classList.add("hidden");
     selectedKey = s.selected;
     drawChart("/api/equity?key=" + encodeURIComponent(selectedKey), s.detail.capital);
   } else if (s.portfolio) {
+    $("chart-legend").classList.add("hidden");
     drawChart("/api/portfolio", s.portfolio.capital);
   } else {
     $("chart-empty").classList.remove("hidden");
@@ -111,22 +121,28 @@ function renderHeader(s) {
   mb.className = "badge " + mode;
 
   const sel = $("bot-select");
-  const sig = s.states.map((x) => x.key).join("|");
+  const nAct = s.wallet ? s.wallet.rows.filter((r) => r.counted).length : 0;
+  const sig = nAct + ":" + s.states.map((x) => x.key).join("|");
   if (sel.dataset.sig !== sig) {
-    sel.replaceChildren(...s.states.map((x) => el("option", { value: x.key, text: `${x.symbol} (${x.mode})` })));
+    const opts = s.states.map((x) => el("option", { value: x.key, text: `${x.symbol} (${x.mode})` }));
+    if (s.states.length > 1) opts.unshift(el("option", { value: ALL, text: `Todas as moedas (${nAct})` }));
+    sel.replaceChildren(...opts);
     sel.dataset.sig = sig;
   }
   if (s.selected) sel.value = s.selected;
   sel.classList.toggle("hidden", s.states.length === 0);
 
   const banner = $("banner");
-  const d = s.detail;
+  const waitingAll = s.details ? s.details.filter((x) => !x.grid_active && !x.stopped) : [];
+  const d = s.detail || waitingAll[0] || null;
   let msg = "", bad = false;
   if (s.stop_file) { msg = "Parada segura pendente (arquivo STOP). O robô vai vender a posição e encerrar."; }
   else if (d && d.stopped) { msg = `Robô parado: ${d.stop_reason || "parada"}. Use "Reativar após parada" e depois "Iniciar".`; bad = true; }
-  else if (svc.available && svc.active_state === "active" && !d) { msg = waitingMessage(s.selector); }
+  else if (svc.available && svc.active_state === "active" && !d && !s.details) { msg = waitingMessage(s.selector); }
   else if (d && d.paused_until && d.paused_until * 1000 > Date.now()) { msg = "Em pausa após stop-loss até " + when(d.paused_until) + "."; }
-  else if (d && !d.grid_active && svc.active_state === "active") { msg = waitMessage(d); }
+  else if (d && !d.grid_active && svc.active_state === "active") {
+    msg = waitMessage(d) + (waitingAll.length > 1 ? ` (+${waitingAll.length - 1} outra(s) moeda(s) sem grid)` : "");
+  }
   banner.textContent = msg;
   // botão para o operador liberar a entrada manualmente (moeda sem grid, rodando, não parada)
   const canRelease = d && !d.grid_active && !d.stopped && svc.active_state === "active";
@@ -177,7 +193,32 @@ function waitingMessage(sel) {
   return m;
 }
 
-function renderCards(d, pf) {
+function renderCardsAll(ds) {
+  const set = (id, txt, cls) => { const e = $(id); e.textContent = txt; if (cls !== undefined) e.className = "val " + cls; };
+  const sum = (k) => ds.reduce((a, x) => a + (x[k] || 0), 0);
+  const eq = sum("equity"), cap = sum("capital"), pnl = eq - cap;
+  const dd = Math.max(0, (1 - eq / (cap || 1)) * 100);
+  set("c-equity", usd(eq));
+  $("c-equity-sub").textContent = `${ds.length} moedas · capital ${usd(cap)}`;
+  set("c-pnl", `${pnl >= 0 ? "+" : "-"}${usd(Math.abs(pnl))}`, pnl >= 0 ? "pos" : "neg");
+  $("c-pnl-sub").textContent = `${sgn((pnl / (cap || 1)) * 100)}%`;
+  const gp = sum("grid_profit"), fees = sum("fees");
+  set("c-grid", usd(gp, 3), gp >= 0 ? "pos" : "neg");
+  $("c-cycles").textContent = `${sum("cycles")} ciclos · ${sum("grids_built")} grids · ${sum("stoplosses")} stops`;
+  set("c-fees", usd(fees, 3));
+  $("c-fees-sub").textContent = gp ? `${((fees / Math.max(gp + fees, 1e-9)) * 100).toFixed(0)}% do ganho bruto` : "";
+  set("c-dd", dd.toFixed(1) + "%");
+  const lim = Math.max(...ds.map((x) => x.drawdown_limit_pct), 1);
+  $("dd-bar").style.width = Math.min(100, (dd / lim) * 100) + "%";
+  $("dd-bar").style.background = dd > lim * 0.66 ? "var(--red)" : dd > lim * 0.33 ? "var(--yellow)" : "var(--green)";
+  $("c-dd-sub").textContent = `limite de parada ${lim}% (por moeda)`;
+  const nb = ds.filter((x) => x.base_value > 1).length;
+  set("c-pos", `${nb} de ${ds.length}`);
+  $("c-pos-sub").textContent = `moedas com posição · ≈ ${usd(sum("base_value"))} em moedas · livre ${usd(sum("usdt"))}`;
+}
+
+function renderCards(d, pf, ds) {
+  if (ds && ds.length) return renderCardsAll(ds);
   const set = (id, txt, cls) => { const e = $(id); e.textContent = txt; if (cls !== undefined) e.className = "val " + cls; };
   if (!d && pf) {
     set("c-equity", usd(pf.equity));
@@ -215,7 +256,44 @@ function renderCards(d, pf) {
   $("c-pos-sub").textContent = `≈ ${usd(d.base_value)} · livre ${usd(d.usdt)}`;
 }
 
-function renderGauge(d) {
+function buildGauge(d) {
+  const lo = d.stop_price, hi = d.hi * 1.01;
+  const pos = (v) => Math.max(0, Math.min(100, ((v - lo) / (hi - lo)) * 100));
+  const nb = d.orders.filter((o) => o.side === "buy").length;
+  const head = el("h3", { text: d.symbol.replace("USDT", "") + " " }, el("span", { class: "muted",
+    text: `${d.pnl >= 0 ? "+" : "-"}${usd(Math.abs(d.pnl))} (${d.pnl_pct.toFixed(2)}%) · ${d.cycles} ciclos` }));
+  if (!d.grid_active) {
+    return el("div", { class: "gblock" }, head, el("div", { class: "muted", text: d.wait_reason ? "Sem grid ativo: " + d.wait_reason + "." : "Sem grid ativo no momento." }));
+  }
+  const g = el("div", { class: "gauge" }, el("div", { class: "g-stop" }), el("div", { class: "g-buy" }), el("div", { class: "g-sell" }), el("div", { class: "g-price" }));
+  const [stopE, buyE, sellE, priceE] = g.children;
+  stopE.style.left = "0%";
+  const pLo = pos(d.lo), pHi = pos(d.hi), pNow = Math.max(pLo, Math.min(pHi, pos(d.price)));
+  buyE.style.left = pLo + "%"; buyE.style.width = pNow - pLo + "%";
+  sellE.style.left = pNow + "%"; sellE.style.width = pHi - pNow + "%";
+  priceE.style.left = `calc(${pos(d.price)}% - 2px)`;
+  for (const o of d.orders) {
+    const t = el("div", { class: "g-tick " + o.side });
+    t.style.left = pos(o.price) + "%";
+    t.title = (o.side === "buy" ? "Compra " : "Venda ") + px(o.price);
+    g.append(t);
+  }
+  return el("div", { class: "gblock" }, head, g,
+    el("div", { class: "g-labels" }, el("span", { text: `stop ${px(d.stop_price)} · faixa ${px(d.lo)}` }), el("span", { text: `agora ${px(d.price)}` }), el("span", { text: `topo ${px(d.hi)}` })),
+    el("div", { class: "muted g-info", text: `${d.n} intervalos de ${d.step_pct.toFixed(2)}% · ~${usd(d.per)} por ordem · ${d.orders.length} ordens (${nb} de compra, ${d.orders.length - nb} de venda)` }));
+}
+
+function renderGauge(d, ds) {
+  const all = $("gauges-all");
+  $("gauge-single").classList.toggle("hidden", !!ds);
+  all.classList.toggle("hidden", !ds);
+  if (ds) {
+    $("g-symbol").textContent = `· todas as moedas (${ds.length})`;
+    const legend = el("div", { class: "g-legend" }, el("span", { class: "lg buy" }), " zona de compra ", el("span", { class: "lg sell" }), " zona de venda ",
+      el("span", { class: "lg stop" }), " stop-loss ", el("span", { class: "lg px" }), " preço agora · traços = ordens abertas");
+    all.replaceChildren(...ds.map(buildGauge), legend);
+    return;
+  }
   const info = $("g-info");
   if (!d || !d.grid_active) {
     $("g-symbol").textContent = d ? d.symbol : "";
@@ -290,6 +368,62 @@ async function drawChart(url, capital) {
   c.fillText(last, W - R - c.measureText(last).width, H - 6);
 }
 
+const LINE_COLORS = ["#4da3ff", "#2ecc71", "#f1c40f", "#e056fd", "#ff9f43", "#1abc9c"];
+async function drawMulti() {
+  let series = [];
+  try { series = (await api("/api/equity-all")).series; } catch (e) { return; }
+  series = series.filter((x) => x.points.length > 0).map((x) => ({ ...x, points: x.points.length === 1
+    ? [x.points[0], { t: new Date().toISOString().slice(0, 19), equity: x.points[0].equity }] : x.points }));
+  const cv = $("chart"), empty = $("chart-empty"), leg = $("chart-legend");
+  if (!series.length) { cv.classList.add("hidden"); leg.classList.add("hidden"); empty.classList.remove("hidden"); return; }
+  cv.classList.remove("hidden"); empty.classList.add("hidden"); leg.classList.remove("hidden");
+  const dpr = window.devicePixelRatio || 1;
+  const W = cv.clientWidth, H = 220;
+  cv.width = W * dpr; cv.height = H * dpr;
+  const c = cv.getContext("2d");
+  c.scale(dpr, dpr); c.clearRect(0, 0, W, H);
+  const ts = (p) => Date.parse(p.t);
+  const t0 = Math.min(...series.map((x) => ts(x.points[0]))), t1 = Math.max(...series.map((x) => ts(x.points[x.points.length - 1])), t0 + 1);
+  const caps = [...new Set(series.map((x) => x.capital))];
+  const ys = series.flatMap((x) => x.points.map((p) => money(p.equity)));
+  if (caps.length === 1) ys.push(money(caps[0]));
+  let lo = Math.min(...ys), hi = Math.max(...ys);
+  const pad = (hi - lo) * 0.15 || 0.5; lo -= pad; hi += pad;
+  const L = 52, R = 10, T = 10, B = 22;
+  const X = (t) => L + ((t - t0) / (t1 - t0)) * (W - L - R);
+  const Y = (v) => T + (1 - (v - lo) / (hi - lo)) * (H - T - B);
+  c.font = "11px system-ui"; c.fillStyle = "#8a96a8"; c.strokeStyle = "#263040"; c.lineWidth = 1;
+  for (let i = 0; i <= 4; i++) {
+    const v = lo + ((hi - lo) * i) / 4, y = Y(v);
+    c.beginPath(); c.moveTo(L, y); c.lineTo(W - R, y); c.stroke();
+    c.fillText(sym$() + v.toFixed(2), 4, y + 4);
+  }
+  if (caps.length === 1) {
+    c.setLineDash([5, 4]); c.strokeStyle = "#8a96a8";
+    c.beginPath(); c.moveTo(L, Y(money(caps[0]))); c.lineTo(W - R, Y(money(caps[0]))); c.stroke(); c.setLineDash([]);
+  }
+  c.lineWidth = 2;
+  series.forEach((x, i) => {
+    c.strokeStyle = LINE_COLORS[i % LINE_COLORS.length];
+    c.beginPath();
+    x.points.forEach((p, j) => (j ? c.lineTo(X(ts(p)), Y(money(p.equity))) : c.moveTo(X(ts(p)), Y(money(p.equity)))));
+    c.stroke();
+  });
+  c.fillStyle = "#8a96a8";
+  const firstPt = series.map((x) => x.points[0]).sort((a, b) => ts(a) - ts(b))[0];
+  const lastPt = series.map((x) => x.points[x.points.length - 1]).sort((a, b) => ts(b) - ts(a))[0];
+  const fmt = (p) => p.t.slice(5, 16).replace("T", " ");
+  c.fillText(fmt(firstPt), L, H - 6);
+  const last = fmt(lastPt);
+  c.fillText(last, W - R - c.measureText(last).width, H - 6);
+  leg.replaceChildren(...series.map((x, i) => {
+    const sw = el("span", { class: "sw" });
+    sw.style.background = LINE_COLORS[i % LINE_COLORS.length];
+    const e = x.points[x.points.length - 1].equity;
+    return el("span", {}, sw, `${x.symbol.replace("USDT", "")} ${usd(e)} (${(((e / x.capital) - 1) * 100).toFixed(2).replace(".", ",")}%)`);
+  }), el("span", { text: caps.length === 1 ? "· linha tracejada = capital de cada moeda" : "" }));
+}
+
 // ------------------------------------------------------------------- abas
 for (const b of document.querySelectorAll(".tabs button")) {
   b.addEventListener("click", () => {
@@ -299,7 +433,7 @@ for (const b of document.querySelectorAll(".tabs button")) {
     renderTab(true);
   });
 }
-$("bot-select").addEventListener("change", (e) => { selectedKey = e.target.value; refresh(); });
+$("bot-select").addEventListener("change", (e) => { selectedKey = e.target.value; localStorage.setItem("sel", selectedKey); refresh(); });
 
 function table(headers, rows) {
   const t = el("table", {}, el("thead", {}, el("tr", {}, ...headers.map((h) => el("th", { text: h })))),
@@ -313,6 +447,21 @@ async function renderTab(force) {
   const d = lastStatus && lastStatus.detail;
   if (activeTab === "ops") {
     if (force || !box.dataset.loaded) await renderOps(box);
+  } else if (activeTab === "orders" && lastStatus && lastStatus.details) {
+    const rows = [];
+    for (const x of lastStatus.details) {
+      for (const o of x.orders.slice().sort((a, b) => b.price - a.price)) {
+        const v = (o.price / x.price - 1) * 100;
+        rows.push(el("tr", {}, coinCell(x.symbol), el("td", { text: String(o.level) }),
+          el("td", { class: "buy", text: o.side === "buy" ? px(o.price) : "" }), el("td", { class: "sell", text: o.side === "sell" ? px(o.price) : "" }),
+          el("td", { text: String(o.qty) }), el("td", { text: usd(o.price * o.qty) }), el("td", { text: (v > 0 ? "+" : "") + v.toFixed(2).replace(".", ",") + "%" }), el("td", { text: o.status })));
+      }
+    }
+    if (!rows.length) return box.replaceChildren(el("p", { class: "muted", text: "Nenhuma ordem aberta em nenhuma moeda." }));
+    box.replaceChildren(el("p", { class: "note", text: "Ordens abertas de todas as moedas (preços em USDT). Escolha uma moeda no seletor do topo para ver o topo da faixa e o stop-loss." }),
+      el("div", { class: "scroll" }, el("table", {},
+        el("thead", {}, el("tr", {}, ...["Par", "Nível", "Limite de compra", "Limite de venda", "Quantidade", "Valor", "Dist. do preço", "Status"].map((h) => el("th", { text: h })))),
+        el("tbody", {}, ...rows))));
   } else if (activeTab === "orders") {
     if (!d || !d.grid_active) return box.replaceChildren(el("p", { class: "muted", text: "Nenhuma ordem aberta." }));
     const pct = (x) => { const v = (x / d.price - 1) * 100; return (v > 0 ? "+" : "") + v.toFixed(2).replace(".", ",") + "%"; };

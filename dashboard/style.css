@@ -108,3 +108,8 @@ tbody tr{cursor:default}#tab-wallet tbody tr{cursor:pointer}#tab-wallet tbody tr
 .ctl{display:inline-flex;align-items:center;gap:3px}
 .tipicon.mini{width:13px;height:13px;line-height:12px;font-size:9px;margin:0 0 0 1px;opacity:.4;border-color:var(--muted);text-transform:none;letter-spacing:0}
 .tipicon.mini:hover,.tipicon.mini:focus{opacity:1}
+.chart-legend{display:flex;flex-wrap:wrap;gap:6px 16px;font-size:12px;color:var(--muted);margin-top:8px}
+.chart-legend .sw{display:inline-block;width:14px;height:3px;border-radius:2px;margin-right:6px;vertical-align:middle}
+.gblock{margin-bottom:16px}.gblock:last-child{margin-bottom:0}
+.gblock h3{margin:0 0 2px;font-size:13px;color:var(--text)}
+.gblock .gauge{margin:6px 0 2px}

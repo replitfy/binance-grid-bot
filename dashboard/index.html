@@ -56,6 +56,7 @@
 
   <section class="panel">
     <h2>Preço na faixa do grid <span id="g-symbol" class="muted"></span></h2>
+    <div id="gauge-single">
     <div class="gauge" id="gauge">
       <div class="g-stop" id="g-stop"></div>
       <div class="g-buy" id="g-buy" title="Zona de compra"></div>
@@ -65,11 +66,14 @@
     <div class="g-labels"><span id="g-lo"></span><span id="g-now"></span><span id="g-hi"></span></div>
     <div id="g-legend" class="g-legend"><span class="lg buy"></span> zona de compra (abaixo do preço) <span class="lg sell"></span> zona de venda (acima do preço) <span class="lg stop"></span> stop-loss <span class="lg px"></span> preço agora · traços = ordens abertas</div>
     <div id="g-info" class="muted"></div>
+    </div>
+    <div id="gauges-all" class="hidden"></div>
   </section>
 
   <section class="panel">
     <h2>Patrimônio ao longo do tempo</h2>
     <canvas id="chart" height="220"></canvas>
+    <div id="chart-legend" class="chart-legend hidden"></div>
     <div id="chart-empty" class="muted hidden">Ainda sem dados. O gráfico começa quando o robô monta o primeiro grid.</div>
   </section>
 
