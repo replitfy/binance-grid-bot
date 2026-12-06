@@ -96,3 +96,12 @@ tr.trading td{background:#14361f}tr.trading td.coin{color:var(--green);font-weig
 #fx-info{font-size:12px}
 tr.stale td{opacity:.5}
 tbody tr{cursor:default}#tab-wallet tbody tr{cursor:pointer}#tab-wallet tbody tr:hover td{background:#1c2430}
+.g-buy,.g-sell{position:absolute;top:0;bottom:0}
+.g-buy{background:#14532d;border-radius:6px 0 0 6px}
+.g-sell{background:#6b1d1d;border-radius:0 6px 6px 0}
+.g-tick{position:absolute;top:5px;bottom:5px;width:2px;margin-left:-1px;border-radius:1px}
+.g-tick.buy{background:#2ecc71}.g-tick.sell{background:#ff7b7b}
+.g-legend{font-size:12px;color:var(--muted);margin-top:6px}
+.lg{display:inline-block;width:10px;height:10px;border-radius:2px;margin:0 3px 0 10px;vertical-align:middle}
+.lg.buy{background:#14532d;border:1px solid #2ecc71}.lg.sell{background:#6b1d1d;border:1px solid #ff7b7b}
+.lg.stop{background:var(--red);width:3px}.lg.px{background:var(--yellow);width:4px}

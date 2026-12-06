@@ -191,24 +191,35 @@ function renderGauge(d) {
   const info = $("g-info");
   if (!d || !d.grid_active) {
     $("g-symbol").textContent = d ? d.symbol : "";
-    $("gauge").classList.add("hidden");
+    $("gauge").classList.add("hidden"); $("g-legend").classList.add("hidden");
     $("g-lo").textContent = $("g-hi").textContent = $("g-now").textContent = "";
     info.textContent = d ? "Nenhum grid ativo no momento." : "Nenhum estado do robô ainda.";
     return;
   }
-  $("gauge").classList.remove("hidden");
+  $("gauge").classList.remove("hidden"); $("g-legend").classList.remove("hidden");
   $("g-symbol").textContent = d.symbol + (d.price_live ? "" : " (preço do último ciclo)");
   const lo = d.stop_price, hi = d.hi * (1 + 0.01);
   const pos = (v) => Math.max(0, Math.min(100, ((v - lo) / (hi - lo)) * 100));
   $("g-stop").style.left = "0%";
-  const r = $("g-range");
-  r.style.left = pos(d.lo) + "%";
-  r.style.width = pos(d.hi) - pos(d.lo) + "%";
+  // zona de compra = da base da faixa até o preço; zona de venda = do preço até o topo
+  const pLo = pos(d.lo), pHi = pos(d.hi), pNow = Math.max(pLo, Math.min(pHi, pos(d.price)));
+  const gb = $("g-buy"), gs = $("g-sell");
+  gb.style.left = pLo + "%"; gb.style.width = pNow - pLo + "%";
+  gs.style.left = pNow + "%"; gs.style.width = pHi - pNow + "%";
+  for (const t of $("gauge").querySelectorAll(".g-tick")) t.remove();
+  for (const o of d.orders) {
+    const t = document.createElement("div");
+    t.className = "g-tick " + o.side;
+    t.style.left = pos(o.price) + "%";
+    t.title = (o.side === "buy" ? "Compra " : "Venda ") + px(o.price);
+    $("gauge").append(t);
+  }
   $("g-price").style.left = `calc(${pos(d.price)}% - 2px)`;
   $("g-lo").textContent = `stop ${px(d.stop_price)} · faixa ${px(d.lo)}`;
   $("g-now").textContent = `agora ${px(d.price)}`;
   $("g-hi").textContent = `topo ${px(d.hi)}`;
-  info.textContent = `${d.n} intervalos de ${d.step_pct.toFixed(2)}% · ~${usd(d.per)} por ordem · ${d.orders.length} ordens abertas`;
+  const nb = d.orders.filter((o) => o.side === "buy").length;
+  info.textContent = `${d.n} intervalos de ${d.step_pct.toFixed(2)}% · ~${usd(d.per)} por ordem · ${d.orders.length} ordens abertas (${nb} de compra, ${d.orders.length - nb} de venda)`;
 }
 
 // ---------------------------------------------------------------- gráfico
