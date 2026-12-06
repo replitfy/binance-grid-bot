@@ -174,6 +174,29 @@ def tail_csv(path, n):
     return rows[-n:]
 
 
+_FX = {"rate": None, "src": None, "ts": 0.0}
+
+
+def get_fx():
+    """Cotação USDT/BRL do dia (Binance; reserva: AwesomeAPI). Cache de 5 minutos."""
+    if _FX["rate"] and time.time() - _FX["ts"] < 300:
+        return dict(_FX)
+    import requests
+    for src, url, pick in (
+            ("Binance USDT/BRL", PUBLIC_DATA_URL + "/api/v3/ticker/price?symbol=USDTBRL", lambda j: j["price"]),
+            ("AwesomeAPI USD/BRL", "https://economia.awesomeapi.com.br/json/last/USD-BRL", lambda j: j["USDBRL"]["bid"])):
+        try:
+            r = requests.get(url, timeout=8)
+            r.raise_for_status()
+            rate = float(pick(r.json()))
+            if rate > 0:
+                _FX.update(rate=rate, src=src, ts=time.time())
+                return dict(_FX)
+        except Exception:
+            continue
+    return dict(_FX)          # devolve a última conhecida (ou None)
+
+
 def get_all_trades(limit=300):
     """Operações de todas as moedas do modo atual, mais recentes primeiro."""
     mode = settings.load()["mode"]
@@ -594,6 +617,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, {"rows": rows[::-1]})
             if url.path == "/api/trades-all":
                 return self._send(200, {"rows": get_all_trades()})
+            if url.path == "/api/fx":
+                return self._send(200, get_fx())
             if url.path == "/api/report":
                 import report
                 days = max(1, min(60, int((qs.get("days") or ["7"])[0])))

@@ -17,7 +17,12 @@ function el(tag, props, ...kids) {
   for (const kid of kids) if (kid != null) e.append(kid);
   return e;
 }
-const usd = (v, d = 2) => (v < 0 ? "-" : "") + "$" + Math.abs(v).toLocaleString("pt-BR", { minimumFractionDigits: d, maximumFractionDigits: d });
+// moeda de exibição: US$ (padrão) ou R$ pela cotação USDT/BRL do dia
+let cur = localStorage.getItem("cur") === "BRL" ? "BRL" : "USD";
+let fx = null;
+const money = (v) => (cur === "BRL" && fx ? v * fx : v);
+const sym$ = () => (cur === "BRL" && fx ? "R$" : "$");
+const usd = (v, d = 2) => { const x = money(v); return (x < 0 ? "-" : "") + sym$() + Math.abs(x).toLocaleString("pt-BR", { minimumFractionDigits: d, maximumFractionDigits: d }); };
 const sgn = (v, d = 2) => (v >= 0 ? "+" : "") + v.toFixed(d);
 function px(v) {
   if (!v) return "–";
@@ -68,6 +73,7 @@ $("logout").addEventListener("click", async () => {
 
 // ----------------------------------------------------------------- status
 async function refresh() {
+  if (Date.now() - fxAt > (fx ? 300000 : 30000)) loadFx();
   let s;
   try { s = await api("/api/status?key=" + encodeURIComponent(selectedKey)); }
   catch (e) { if (e.message !== "auth") $("updated").textContent = "sem conexão: " + e.message; return; }
@@ -219,8 +225,8 @@ async function drawChart(url, capital) {
   const c = cv.getContext("2d");
   c.scale(dpr, dpr);
   c.clearRect(0, 0, W, H);
-  const ys = pts.map((p) => p.equity);
-  const cap = capital || ys[0];
+  const ys = pts.map((p) => money(p.equity));
+  const cap = money(capital || pts[0].equity);
   let lo = Math.min(...ys, cap), hi = Math.max(...ys, cap);
   const pad = (hi - lo) * 0.15 || 0.5; lo -= pad; hi += pad;
   const L = 52, R = 10, T = 10, B = 22;
@@ -230,14 +236,14 @@ async function drawChart(url, capital) {
   for (let i = 0; i <= 4; i++) {
     const v = lo + ((hi - lo) * i) / 4, y = Y(v);
     c.beginPath(); c.moveTo(L, y); c.lineTo(W - R, y); c.stroke();
-    c.fillText("$" + v.toFixed(2), 4, y + 4);
+    c.fillText(sym$() + v.toFixed(2), 4, y + 4);
   }
   c.setLineDash([5, 4]); c.strokeStyle = "#8a96a8";
   c.beginPath(); c.moveTo(L, Y(cap)); c.lineTo(W - R, Y(cap)); c.stroke(); c.setLineDash([]);
   const up = ys[ys.length - 1] >= cap;
   c.strokeStyle = up ? "#2ecc71" : "#ff5c5c"; c.lineWidth = 2;
   c.beginPath();
-  pts.forEach((p, i) => (i ? c.lineTo(X(i), Y(p.equity)) : c.moveTo(X(i), Y(p.equity))));
+  pts.forEach((p, i) => (i ? c.lineTo(X(i), Y(money(p.equity))) : c.moveTo(X(i), Y(money(p.equity)))));
   c.stroke();
   c.fillStyle = "#8a96a8";
   c.fillText(pts[0].t.slice(5, 16).replace("T", " "), L, H - 6);
@@ -284,7 +290,7 @@ async function renderTab(force) {
     rows.push({ price: d.stop_price, row: mark("m-stop", "STOP-LOSS", "", px(d.stop_price), pct(d.stop_price), "venda de proteção: vende tudo a mercado e pausa 24h") });
     rows.sort((x, y) => y.price - x.price);
     box.replaceChildren(
-      el("p", { class: "note", text: "Ordens do par " + d.symbol + ". Limite de compra e limite de venda ficam em colunas separadas; as linhas coloridas marcam o topo da faixa, o preço atual e o stop-loss." }),
+      el("p", { class: "note", text: "Ordens do par " + d.symbol + ". Preços dos limites em USDT (o Valor segue a moeda escolhida). Limite de compra e limite de venda ficam em colunas separadas; as linhas coloridas marcam o topo da faixa, o preço atual e o stop-loss." }),
       el("div", { class: "scroll" }, el("table", {},
         el("thead", {}, el("tr", {}, ...["Nível", "Limite de compra", "Limite de venda", "Quantidade", "Valor", "Dist. do preço", "Status"].map((h) => el("th", { text: h })))),
         el("tbody", {}, ...rows.map((r) => r.row)))));
@@ -660,3 +666,26 @@ function start() {
   timer = setInterval(refresh, 10000);
 }
 api("/api/status").then(start).catch(() => { /* showLogin já foi chamado em 401 */ });
+
+// ------------------------------------------------------------- moeda (US$ / R$)
+function paintCur() {
+  $("cur-usd").classList.toggle("on", cur === "USD" || !fx);
+  $("cur-brl").classList.toggle("on", cur === "BRL" && !!fx);
+  $("cur-brl").disabled = !fx;
+  $("fx-info").textContent = fx ? `US$ 1 = R$ ${fx.toLocaleString("pt-BR", { minimumFractionDigits: 3, maximumFractionDigits: 3 })}` : "cotação indisponível";
+}
+let fxAt = 0;
+async function loadFx() {
+  fxAt = Date.now();
+  const had = fx;
+  try { const j = await api("/api/fx"); if (j.rate) { fx = j.rate; $("fx-info").title = j.src; } } catch (e) { /* mantém a última */ }
+  paintCur();
+  if (!had && fx && cur === "BRL") { refresh(); renderTab(true); }   // primeira cotação: redesenha em R$
+}
+function setCur(c) {
+  cur = c; localStorage.setItem("cur", c); paintCur();
+  if (lastStatus) refresh();
+  renderTab(true);
+}
+$("cur-usd").addEventListener("click", () => setCur("USD"));
+$("cur-brl").addEventListener("click", () => setCur("BRL"));

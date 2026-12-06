@@ -90,3 +90,7 @@ tr.m-now td{background:#3a3210;color:var(--yellow)}
 tr.m-stop td{background:#3b1717;color:var(--red)}
 td.wrap{white-space:normal;text-align:left;min-width:180px;max-width:420px}
 tr.trading td{background:#14361f}tr.trading td.coin{color:var(--green);font-weight:700}table.dense tr.trading td:first-child{background:#14361f}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:8px;overflow:hidden}
+.seg button{background:#0b0f14;color:var(--muted);border:0;padding:5px 11px;font:inherit;cursor:pointer}
+.seg button.on{background:#1f5fb4;color:#fff}
+#fx-info{font-size:12px}
