@@ -39,26 +39,33 @@ def build(days=7, mode=None):
     out.append("## Carteira")
     pf = [r for r in rd(os.path.join(ESTADO, f"portfolio-{mode}.csv")) if r["quando"] >= since]
     if pf:
-        eq = [float(r["patrimonio"]) for r in pf]
-        peak, dd = eq[0], 0.0
-        for v in eq:
+        # índice patrimônio/capital: não é distorcido quando o capital muda (ex.: redução ao valor alocado)
+        idx = [float(r["patrimonio"]) / float(r["capital"]) * 100 for r in pf if float(r["capital"]) > 0]
+        caps = sorted({round(float(r["capital"]), 2) for r in pf})
+        peak, dd = idx[0], 0.0
+        for v in idx:
             peak = max(peak, v); dd = max(dd, (1 - v / peak) * 100)
-        out += [f"- Início: {eq[0]:.2f} → fim: **{eq[-1]:.2f}** ({(eq[-1]/eq[0]-1)*100:+.2f}%)",
-                f"- Mínimo {min(eq):.2f} · máximo {max(eq):.2f} · queda máxima {dd:.2f}%"]
+        eq_last = float(pf[-1]["patrimonio"]); cap_last = float(pf[-1]["capital"])
+        out += [f"- Agora: patrimônio **{eq_last:.2f}** sobre capital {cap_last:.2f} ({(eq_last/cap_last-1)*100:+.2f}%)",
+                f"- Índice (100 = capital) no período: mínimo {min(idx):.2f} · máximo {max(idx):.2f} · queda máxima {dd:.2f}%"]
+        if len(caps) > 1:
+            out.append(f"- Atenção: o capital mudou no período ({', '.join(f'{c:g}' for c in caps)}); por isso os números usam o índice, não o valor em dólar.")
     else:
         out.append("- Sem registros no período.")
 
     out += ["", "## Por moeda"]
     files = sorted(glob.glob(os.path.join(ESTADO, f"{mode}_*_trades.csv")))
     if files:
-        out += ["| Moeda | Ordens | Compras | Vendas | Retorno | Ciclos | Lucro do grid | Taxas | Stop-loss |", "|---|---|---|---|---|---|---|---|---|"]
+        out += ["| Moeda | Ordens | Compras | Vendas | Resultado atual | Ciclos | Lucro do grid | Taxas | Stop-loss |", "|---|---|---|---|---|---|---|---|---|"]
     for sp in files:
         sym = os.path.basename(sp)[len(mode) + 1:-len("_trades.csv")]
         tr = [r for r in rd(sp) if r["quando"] >= since]
         buys = sum(r["lado"] == "BUY" for r in tr)
         st = js(os.path.join(ESTADO, f"{mode}_{sym}.json")) or {}
-        eqc = [float(r["patrimonio"]) for r in rd(os.path.join(ESTADO, f"{mode}_{sym}_equity.csv")) if r["quando"] >= since]
-        ret = f"{(eqc[-1]/eqc[0]-1)*100:+.2f}%" if len(eqc) > 1 and eqc[0] else "n/d"
+        # resultado atual contra o capital de referência do estado (não depende do histórico antes de mudanças de capital)
+        cap = st.get("capital") or 0
+        eqn = st.get("usdt", 0) + st.get("base", 0) * (st.get("last_price") or 0)
+        ret = f"{(eqn/cap-1)*100:+.2f}%" if cap else "n/d"
         gp, fe = st.get("grid_profit"), st.get("fees")
         out.append(f"| {sym} | {len(tr)} | {buys} | {len(tr)-buys} | {ret} | {st.get('cycles','?')} | "
                    f"{gp if gp is None else round(gp, 4)} | {fe if fe is None else round(fe, 4)} | {st.get('stoplosses','?')} |")
@@ -76,6 +83,9 @@ def build(days=7, mode=None):
     for label, pat in (("Stop-loss", "STOP-LOSS"), ("Grids recusados (orçamento de perda)", "Grid recusado"),
                        ("Drawdown máximo", "drawdown"), ("Falhas de notícias/LLM", "Notícias")):
         out.append(f"- {label}: {sum(pat in l for l in j)} ocorrências")
+    n_red = sum("reduzindo ao alocado" in l for l in j)
+    if n_red:
+        out.append(f"- Atenção: {n_red} estado(s) tiveram o capital reduzido ao valor alocado (a posição foi vendida a mercado).")
     if sel:
         out += ["", "Últimas decisões:", ""] + [f"> {l[:230]}" for l in sel[-3:]]
     if not j:
