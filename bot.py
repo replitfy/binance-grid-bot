@@ -285,6 +285,25 @@ class GridBot:
         """Garante que um estado retomado nunca use mais do que o capital alocado à moeda agora.
         Se o estado antigo tinha capital maior: zera a posição a mercado e reduz ao valor alocado."""
         st = self.st
+        if st["capital"] < allowed - 0.01:
+            # aumento do capital alocado: o valor extra entra como dólar livre (o grid usa no próximo ciclo de montagem)
+            extra = round(allowed - st["capital"], 2)
+            if not isinstance(self.ex, PaperExchange):
+                try:
+                    if self.ex.free(self.ex.filters.quote) < st["usdt"] + extra:
+                        self.log(f"Capital alocado subiu para ${allowed:.2f}, mas o saldo livre na corretora não cobre o aumento "
+                                 f"(${extra:.2f}). Mantendo ${st['capital']:.2f}.")
+                        return
+                except Exception as e:
+                    self.log(f"Não consegui conferir o saldo para aumentar o capital ({e}). Mantendo ${st['capital']:.2f}.")
+                    return
+            st["capital"] += extra
+            st["usdt"] += extra
+            if isinstance(self.ex, PaperExchange):
+                self.ex.bal["quote"] += extra
+            self.log(f"Capital alocado aumentou: +${extra:.2f} (agora ${st['capital']:.2f}).")
+            self.save()
+            return
         if st["capital"] <= allowed + 0.01:
             return
         price = self.ex.refresh()
