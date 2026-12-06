@@ -900,10 +900,10 @@ def run_from_settings():
                 except Exception as e:
                     b.log(f"Erro no ciclo (vou tentar de novo): {e}")
                     alive = True
-                # moeda fixa esperando o filtro por tempo demais e sem posição: troca por uma moeda apta
+                # moeda (fixa ou escolhida pelo auto) esperando o filtro por tempo demais e sem posição: troca por uma apta
                 mw = cfg.get("max_wait_hours", 0)
                 st = b.st
-                if (mw and r["fixed"] and not st["grid_active"] and not st["stopped"] and st.get("idle_since")
+                if (mw and not st["grid_active"] and not st["stopped"] and st.get("idle_since")
                         and now - st["idle_since"] >= mw * 3600
                         and st["base"] * (st.get("last_price") or 0) < 5):
                     say(f"{b.symbol}: {mw}h sem poder operar ({st.get('wait_reason') or 'filtro'}). "
