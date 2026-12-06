@@ -6,3 +6,4 @@ __pycache__/
 bot_settings.json
 secrets.json
 resultados/coin_names.json
+config.local.json

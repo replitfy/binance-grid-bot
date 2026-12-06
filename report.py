@@ -26,7 +26,8 @@ def js(path):
 
 def build(days=7, mode=None):
     """Relatório em Markdown."""
-    cfg = js(os.path.join(HERE, "config.json")) or {}
+    import backtest
+    cfg = backtest.load_config()
     mode = mode or (js(os.path.join(HERE, "bot_settings.json")) or {}).get("mode", "paper")
     since = (datetime.datetime.now() - datetime.timedelta(days=days)).isoformat(timespec="seconds")
     out = [f"# Relatório do robô — últimos {days} dias",

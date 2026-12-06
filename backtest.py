@@ -19,9 +19,27 @@ import os
 HERE = os.path.dirname(os.path.abspath(__file__))
 
 
-def load_config(path=None):
-    with open(path or os.path.join(HERE, "config.json"), encoding="utf-8") as f:
+LOCAL_CONFIG = os.path.join(HERE, "config.local.json")
+
+
+def load_base_config():
+    with open(os.path.join(HERE, "config.json"), encoding="utf-8") as f:
         return json.load(f)
+
+
+def load_config(path=None):
+    """config.json (padrões do repositório) + config.local.json (o que você mudou no painel).
+    O arquivo local não vai para o git, então `git pull` nunca conflita com os seus valores."""
+    if path:
+        with open(path, encoding="utf-8") as f:
+            return json.load(f)
+    cfg = load_base_config()
+    try:
+        with open(LOCAL_CONFIG, encoding="utf-8") as f:
+            cfg.update(json.load(f))
+    except (OSError, ValueError):
+        pass
+    return cfg
 
 
 # ------------------------------------------------------------ planejamento

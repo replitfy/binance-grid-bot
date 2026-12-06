@@ -178,3 +178,8 @@ Fontes: CoinDesk, Cointelegraph, Decrypt e anúncios da Binance (listagens e des
 A LLM (OpenRouter) só avalia as moedas que o seletor já aprovou e devolve veto/nota de risco; ela não escolhe
 moedas nem manda ordens. Cadastre a chave na aba Operação e ajuste `news_mode` na aba Parâmetros
 (0 = desligado, 1 = só registrar, 2 = vetar). Resultado na aba Notícias e em `estado/news.json`.
+
+## Parâmetros do painel (config.local.json)
+O painel grava só o que você mudou em `config.local.json` (fora do git). `config.json` traz os padrões do
+repositório, então `git pull` não conflita mais. Se você editou o `config.json` à mão antes:
+`cp config.json ~/config.minha.json && git checkout config.json && git pull && python3 deploy/migrate_config.py ~/config.minha.json`

@@ -16,6 +16,7 @@ import argparse
 import os as _os, sys as _sys
 _sys.path.insert(0, _os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))
 import tzfix  # noqa: F401,E402  (fuso de São Paulo)
+import backtest as _bt  # noqa: E402
 import csv
 import getpass
 import hashlib
@@ -163,7 +164,7 @@ def service_info():
 
 
 def load_config():
-    return read_json(CONFIG)
+    return _bt.load_config()
 
 
 def tail_csv(path, n):
@@ -770,7 +771,9 @@ class Handler(BaseHTTPRequestHandler):
                 merged = validate_config(body.get("changes") or {})
             except ValueError as e:
                 return self._err(400, str(e))
-            write_json_atomic(CONFIG, merged)
+            base = _bt.load_base_config()
+            # guarda só o que difere do padrão do repositório (arquivo local, fora do git)
+            write_json_atomic(_bt.LOCAL_CONFIG, {k: v for k, v in merged.items() if base.get(k) != v})
             return self._send(200, {"ok": True, "message": "Configuração salva. Vale após reiniciar o serviço."})
         return self._err(404, "não encontrado")
 
