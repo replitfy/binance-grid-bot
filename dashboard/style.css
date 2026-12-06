@@ -105,3 +105,6 @@ tbody tr{cursor:default}#tab-wallet tbody tr{cursor:pointer}#tab-wallet tbody tr
 .lg{display:inline-block;width:10px;height:10px;border-radius:2px;margin:0 3px 0 10px;vertical-align:middle}
 .lg.buy{background:#14532d;border:1px solid #2ecc71}.lg.sell{background:#7a420c;border:1px solid var(--orange)}
 .lg.stop{background:var(--red);width:3px}.lg.px{background:var(--yellow);width:4px}
+.ctl{display:inline-flex;align-items:center;gap:3px}
+.tipicon.mini{width:13px;height:13px;line-height:12px;font-size:9px;margin:0 0 0 1px;opacity:.4;border-color:var(--muted);text-transform:none;letter-spacing:0}
+.tipicon.mini:hover,.tipicon.mini:focus{opacity:1}

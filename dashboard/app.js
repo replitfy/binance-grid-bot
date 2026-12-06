@@ -759,3 +759,46 @@ function setCur(c) {
 }
 $("cur-usd").addEventListener("click", () => setCur("USD"));
 $("cur-brl").addEventListener("click", () => setCur("BRL"));
+
+// ------------------------------------------------- (i) discretos: botões, indicadores e gráficos
+const INFO = {
+  "btn:start": "Liga o robô. Se já havia um grid montado, ele é retomado de onde parou. Só funciona com o serviço parado.",
+  "btn:restart": "Desliga e liga o robô de novo. Use depois de mudar parâmetros ou moedas para valerem. Um grid já montado é retomado.",
+  "btn:stop": "Parada segura: cancela as ordens abertas, vende a moeda que o robô comprou e encerra. Leva até ~20 segundos.",
+  "btn:cancel_stop": "Cancela uma Parada segura que ainda não foi executada (remove o arquivo STOP).",
+  "btn:reset": "Depois de uma parada (stop manual ou perda máxima), tira o bloqueio para o robô poder operar de novo. Só com o serviço parado e sem ordens abertas. Se a parada foi por perda máxima, o capital de referência passa a ser o patrimônio atual.",
+  "btn:stop_service": "Desliga o processo do robô na hora, sem cancelar ordens nem vender nada. No modo real, as ordens abertas continuam na corretora.",
+  "c-equity": "Valor total desta moeda agora: dólares livres + a moeda que o robô tem em carteira, no preço atual.",
+  "c-pnl": "Patrimônio menos o capital inicial da moeda. Verde = ganho, vermelho = perda, em valor e em %. Inclui a variação de preço da moeda em carteira.",
+  "c-grid": "Soma do ganho de cada ciclo completo (comprou num nível e vendeu no de cima), já descontadas as taxas. Não inclui a variação do preço da moeda em carteira. Abaixo: ciclos completos, quantas vezes o grid foi montado e quantos stop-loss ocorreram.",
+  "c-fees": "Total pago em taxas da corretora (0,1% por ordem; menos se pagar em BNB). A porcentagem mostra quanto do ganho bruto dos ciclos foi para taxas.",
+  "c-dd": "Quanto o patrimônio caiu abaixo do capital inicial. Se chegar ao limite de parada, o robô vende tudo e para sozinho.",
+  "c-pos": "Quantidade da moeda que o robô tem em carteira agora, com o valor aproximado e quanto sobra em dólares livres.",
+  "gauge": "Mostra onde o preço está dentro da faixa do grid. Verde: zona de compra (abaixo do preço). Laranja: zona de venda (acima). Traços: ordens abertas. Linha vermelha: stop-loss, onde o robô vende tudo. Marca amarela: preço agora.",
+  "chart": "Evolução do patrimônio. A linha tracejada é o capital inicial: acima dela, ganho; abaixo, perda. Verde = acima do inicial, vermelho = abaixo. Sem moeda selecionada, mostra a carteira inteira.",
+};
+
+function infoIcon(text) {
+  const i = el("span", { class: "tipicon mini", tabindex: "0", text: "i", "aria-label": "Explicação" });
+  i.addEventListener("mouseenter", () => showTip(i, text));
+  i.addEventListener("focus", () => showTip(i, text));
+  i.addEventListener("mouseleave", hideTip);
+  i.addEventListener("blur", hideTip);
+  i.addEventListener("click", (e) => e.stopPropagation());
+  return i;
+}
+(function addInfoIcons() {
+  for (const b of document.querySelectorAll(".controls .btn")) {
+    const txt = INFO["btn:" + b.dataset.act];
+    if (!txt) continue;
+    const w = el("span", { class: "ctl" });
+    b.replaceWith(w);
+    w.append(b, infoIcon(txt));
+  }
+  for (const [id, key] of [["c-equity", "c-equity"], ["c-pnl", "c-pnl"], ["c-grid", "c-grid"], ["c-fees", "c-fees"], ["c-dd", "c-dd"], ["c-pos", "c-pos"]]) {
+    const lbl = $(id).closest(".card").querySelector(".lbl");
+    lbl.append(" ", infoIcon(INFO[key]));
+  }
+  $("gauge").closest("section").querySelector("h2").append(" ", infoIcon(INFO.gauge));
+  $("chart").closest("section").querySelector("h2").append(" ", infoIcon(INFO.chart));
+})();
