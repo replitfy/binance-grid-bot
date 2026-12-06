@@ -94,3 +94,5 @@ tr.trading td{background:#14361f}tr.trading td.coin{color:var(--green);font-weig
 .seg button{background:#0b0f14;color:var(--muted);border:0;padding:5px 11px;font:inherit;cursor:pointer}
 .seg button.on{background:#1f5fb4;color:#fff}
 #fx-info{font-size:12px}
+tr.stale td{opacity:.5}
+tbody tr{cursor:default}#tab-wallet tbody tr{cursor:pointer}#tab-wallet tbody tr:hover td{background:#1c2430}

@@ -260,6 +260,38 @@ def get_portfolio_points():
     return [{"t": r["quando"], "equity": float(r["patrimonio"])} for r in rows]
 
 
+def build_wallet(states):
+    """Visão consolidada: todos os estados conhecidos, com situação e totais só do que está valendo agora."""
+    s = settings.load()
+    mode = s["mode"]
+    now = time.time()
+    rows, cap_t, eq_t = [], 0.0, 0.0
+    for k, st, mt in states:
+        price = st.get("last_price") or 0.0
+        eq = st["usdt"] + st["base"] * price
+        fresh = now - mt < 600
+        if st.get("mode") != mode:
+            status = "outro modo (antigo)"
+        elif st["stopped"]:
+            status = "parado"
+        elif not fresh:
+            status = "antigo (sem atualização)"
+        elif st["grid_active"]:
+            status = "operando"
+        else:
+            status = "em caixa"
+        counted = status in ("operando", "em caixa")
+        if counted:
+            cap_t += st["capital"]
+            eq_t += eq
+        rows.append({"key": k, "symbol": st["symbol"], "mode": st.get("mode"), "status": status, "counted": counted,
+                     "capital": st["capital"], "equity": eq, "pnl": eq - st["capital"],
+                     "pnl_pct": (eq / st["capital"] - 1) * 100 if st["capital"] else 0.0,
+                     "cycles": st.get("cycles", 0), "mtime": mt})
+    return {"mode": mode, "total_configured": s["capital_usdt"], "slots": s["slots"],
+            "allocated": sum(x["capital"] for x in s["slots"]), "capital": cap_t, "equity": eq_t, "rows": rows}
+
+
 def build_status(key):
     cfg = load_config()
     states = list_states()
@@ -277,6 +309,7 @@ def build_status(key):
                     "grid_active": st["grid_active"], "mtime": mt} for k, st, mt in states],
         "selected": chosen[0] if chosen else None,
         "detail": build_detail(chosen[0], chosen[1], cfg) if chosen else None,
+        "wallet": build_wallet(states),
         "selector": read_optional("selector.json"),
         "portfolio": read_optional(f"portfolio-{settings.load()['mode']}.json"),
     }

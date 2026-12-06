@@ -1,7 +1,7 @@
 "use strict";
 const $ = (id) => document.getElementById(id);
 let selectedKey = "";
-let activeTab = "orders";
+let activeTab = "wallet";
 let timer = null;
 let lastStatus = null;
 
@@ -310,6 +310,8 @@ async function renderTab(force) {
   } else if (activeTab === "screener") {
     if (force || !box.dataset.loaded) await renderScreener(box);
     else if (scrData && activeKey() !== box.dataset.active) drawScreener(box);   // só redesenha se mudou a moeda negociada
+  } else if (activeTab === "wallet") {
+    renderWallet(box);
   } else if (activeTab === "report") {
     if (force || !box.dataset.loaded) await renderReport(box);
   } else if (activeTab === "news") {
@@ -555,6 +557,36 @@ function coinCell(symbol, name) {
   td.addEventListener("mouseenter", () => showTip(td, tip));
   td.addEventListener("mouseleave", hideTip);
   return td;
+}
+
+function renderWallet(box) {
+  const w = lastStatus && lastStatus.wallet;
+  if (!w) return;
+  const pnl = w.equity - w.capital;
+  const cls = (v) => (v >= 0 ? "pos" : "neg");
+  const sgn = (v) => (v >= 0 ? "+" : "-") + usd(Math.abs(v));
+  const free = w.total_configured - w.allocated;
+  const rows = w.rows.slice().sort((a, b) => (b.counted - a.counted) || (b.mtime - a.mtime)).map((r) => {
+    const t = el("tr", { class: r.counted ? "" : "stale" },
+      coinCell(r.symbol), el("td", { text: r.status }), el("td", { text: r.mode }),
+      el("td", { text: usd(r.capital) }), el("td", { text: usd(r.equity) }),
+      el("td", { class: cls(r.pnl), text: `${sgn(r.pnl)} (${r.pnl_pct.toFixed(2)}%)` }), el("td", { text: String(r.cycles) }),
+      el("td", { text: when(r.mtime) }));
+    t.addEventListener("click", () => { selectedKey = r.key; refresh(); window.scrollTo({ top: 0, behavior: "smooth" }); });
+    return t;
+  });
+  box.replaceChildren(
+    el("div", { class: "cards" },
+      el("div", { class: "card" }, el("div", { class: "lbl", text: "Patrimônio total (valendo agora)" }), el("div", { class: "val", text: usd(w.equity) }),
+        el("div", { class: "sub", text: `capital em uso ${usd(w.capital)}` })),
+      el("div", { class: "card" }, el("div", { class: "lbl", text: "Resultado total" }), el("div", { class: "val " + cls(pnl), text: sgn(pnl) }),
+        el("div", { class: "sub", text: w.capital ? ((pnl / w.capital) * 100).toFixed(2) + "%" : "" })),
+      el("div", { class: "card" }, el("div", { class: "lbl", text: "Capital configurado" }), el("div", { class: "val", text: usd(w.total_configured) }),
+        el("div", { class: "sub", text: `alocado ${usd(w.allocated)} · livre ${usd(free)}` }))),
+    el("p", { class: "note", text: `Modo atual: ${w.mode}. Os totais somam só as linhas "operando" e "em caixa" do modo atual. Linhas apagadas (antigo, outro modo, parado) são estados de execuções anteriores e NÃO entram na soma. Clique numa linha para ver os detalhes da moeda.` }),
+    el("div", { class: "scroll" }, el("table", {},
+      el("thead", {}, el("tr", {}, ...["Moeda", "Situação", "Modo", "Capital", "Patrimônio", "Resultado", "Ciclos", "Última atualização"].map((h) => el("th", { text: h })))),
+      el("tbody", {}, ...rows))));
 }
 
 async function renderReport(box, days) {
