@@ -562,6 +562,7 @@ function coinCell(symbol, name) {
 function renderWallet(box) {
   const w = lastStatus && lastStatus.wallet;
   if (!w) return;
+  const arch = el("div", { class: "mt" });
   const pnl = w.equity - w.capital;
   const cls = (v) => (v >= 0 ? "pos" : "neg");
   const sgn = (v) => (v >= 0 ? "+" : "-") + usd(Math.abs(v));
@@ -573,8 +574,11 @@ function renderWallet(box) {
       el("td", { class: cls(r.pnl), text: `${sgn(r.pnl)} (${r.pnl_pct.toFixed(2)}%)` }), el("td", { text: String(r.cycles) }),
       el("td", { text: when(r.mtime) }));
     t.addEventListener("click", () => { selectedKey = r.key; refresh(); window.scrollTo({ top: 0, behavior: "smooth" }); });
+    t.append(el("td", {}, r.counted ? "" : el("button", { class: "btn small", text: "Arquivar", onclick: (e) => {
+      e.stopPropagation(); archiveAct({ action: "archive", key: r.key }, `Arquivar ${r.symbol}? Os arquivos vão para estado/arquivo e podem ser restaurados.`); } })));
     return t;
   });
+  const nOld = w.rows.filter((r) => !r.counted).length;
   box.replaceChildren(
     el("div", { class: "cards" },
       el("div", { class: "card" }, el("div", { class: "lbl", text: "Patrimônio total (valendo agora)" }), el("div", { class: "val", text: usd(w.equity) }),
@@ -585,8 +589,31 @@ function renderWallet(box) {
         el("div", { class: "sub", text: `alocado ${usd(w.allocated)} · livre ${usd(free)}` }))),
     el("p", { class: "note", text: `Modo atual: ${w.mode}. Os totais somam só as linhas "operando" e "em caixa" do modo atual. Linhas apagadas (antigo, outro modo, parado) são estados de execuções anteriores e NÃO entram na soma. Clique numa linha para ver os detalhes da moeda.` }),
     el("div", { class: "scroll" }, el("table", {},
-      el("thead", {}, el("tr", {}, ...["Moeda", "Situação", "Modo", "Capital", "Patrimônio", "Resultado", "Ciclos", "Última atualização"].map((h) => el("th", { text: h })))),
-      el("tbody", {}, ...rows))));
+      el("thead", {}, el("tr", {}, ...["Moeda", "Situação", "Modo", "Capital", "Patrimônio", "Resultado", "Ciclos", "Última atualização", ""].map((h) => el("th", { text: h })))),
+      el("tbody", {}, ...rows))),
+    el("div", { class: "inline mt" },
+      el("button", { class: "btn", text: `Arquivar todas as antigas (${nOld})`, disabled: nOld === 0,
+        onclick: () => archiveAct({ action: "archive_old" }, `Arquivar ${nOld} execução(ões) antiga(s)? Podem ser restauradas depois.`) }),
+      el("button", { class: "btn", text: archOpen ? "Ocultar arquivadas" : "Ver arquivadas", onclick: () => { archOpen = !archOpen; renderWallet(box); } })),
+    arch);
+  if (archOpen) showArchived(arch);
+}
+let archOpen = false;
+
+async function archiveAct(body, question) {
+  if (!confirm(question)) return;
+  try { const r = await api("/api/archive", body); toast(r.message, "good"); await refresh(); renderTab(true); } catch (e) { toast(e.message, "bad"); }
+}
+
+async function showArchived(box) {
+  const j = await api("/api/archived").catch(() => null);
+  if (!j) return;
+  if (!j.rows.length) return box.replaceChildren(el("p", { class: "muted", text: "Nenhuma execução arquivada." }));
+  box.replaceChildren(el("h3", { text: "Execuções arquivadas" }), el("div", { class: "scroll" }, el("table", {},
+    el("thead", {}, el("tr", {}, ...["Moeda", "Modo", "Capital", "Patrimônio final", "Ciclos", "Arquivada em", ""].map((h) => el("th", { text: h })))),
+    el("tbody", {}, ...j.rows.map((r) => el("tr", {}, coinCell(r.symbol), el("td", { text: r.mode || "" }), el("td", { text: r.capital == null ? "–" : usd(r.capital) }),
+      el("td", { text: usd(r.equity) }), el("td", { text: String(r.cycles) }), el("td", { text: when(r.archived_at) }),
+      el("td", {}, el("button", { class: "btn small", text: "Restaurar", onclick: () => archiveAct({ action: "restore", folder: r.folder }, `Restaurar ${r.symbol}?`) }))))))));
 }
 
 async function renderReport(box, days) {

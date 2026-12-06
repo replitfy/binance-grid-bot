@@ -24,6 +24,7 @@ import hmac
 import json
 import math
 import os
+import re
 import secrets
 import subprocess
 import sys
@@ -290,6 +291,82 @@ def build_wallet(states):
                      "cycles": st.get("cycles", 0), "mtime": mt})
     return {"mode": mode, "total_configured": s["capital_usdt"], "slots": s["slots"],
             "allocated": sum(x["capital"] for x in s["slots"]), "capital": cap_t, "equity": eq_t, "rows": rows}
+
+
+ARQUIVO = os.path.join(ESTADO, "arquivo")
+KEY_RE = re.compile(r"^(paper|testnet|live|replay)_[A-Z0-9]{2,20}$")
+ARQ_RE = re.compile(r"^((?:paper|testnet|live|replay)_[A-Z0-9]{2,20})__(\d{8}-\d{6})$")
+
+
+def _key_files(key):
+    return [f"{key}.json", f"{key}.log", f"{key}_trades.csv", f"{key}_equity.csv"]
+
+
+def archive_key(key):
+    """Move os arquivos do estado para estado/arquivo/<chave>__<data>/ (nada é apagado)."""
+    dest = os.path.join(ARQUIVO, f"{key}__{time.strftime('%Y%m%d-%H%M%S')}")
+    os.makedirs(dest, exist_ok=True)
+    for name in _key_files(key):
+        src = os.path.join(ESTADO, name)
+        if os.path.exists(src):
+            os.replace(src, os.path.join(dest, name))
+
+
+def list_archived():
+    out = []
+    for d in sorted(os.listdir(ARQUIVO), reverse=True) if os.path.isdir(ARQUIVO) else []:
+        m = ARQ_RE.match(d)
+        if not m:
+            continue
+        st = {}
+        try:
+            st = read_json(os.path.join(ARQUIVO, d, m.group(1) + ".json"))
+        except (OSError, ValueError):
+            pass
+        price = st.get("last_price") or 0.0
+        eq = st.get("usdt", 0) + st.get("base", 0) * price
+        when = time.mktime(time.strptime(m.group(2), "%Y%m%d-%H%M%S"))
+        out.append({"folder": d, "key": m.group(1), "symbol": st.get("symbol", m.group(1).split("_", 1)[1]),
+                    "mode": st.get("mode"), "capital": st.get("capital"), "equity": eq, "cycles": st.get("cycles", 0),
+                    "archived_at": when})
+    return out
+
+
+def do_archive(body):
+    action = body.get("action")
+    if action in ("archive", "archive_old"):
+        rows = build_wallet(list_states())["rows"]
+        if action == "archive":
+            key = str(body.get("key", ""))
+            row = next((r for r in rows if r["key"] == key), None)
+            if not KEY_RE.match(key) or row is None:
+                return False, "estado não encontrado"
+            if row["counted"]:
+                return False, "Esta moeda está valendo agora (operando ou em caixa). Faça a Parada segura antes de arquivar."
+            archive_key(key)
+            return True, f"{row['symbol']} arquivada."
+        old = [r["key"] for r in rows if not r["counted"]]
+        for k in old:
+            archive_key(k)
+        return True, f"{len(old)} execução(ões) antiga(s) arquivada(s)." if old else "Nada para arquivar."
+    if action == "restore":
+        folder = str(body.get("folder", ""))
+        m = ARQ_RE.match(folder)
+        if not m or not os.path.isdir(os.path.join(ARQUIVO, folder)):
+            return False, "arquivo não encontrado"
+        key = m.group(1)
+        if os.path.exists(os.path.join(ESTADO, key + ".json")):
+            return False, "Já existe um estado ativo para essa moeda neste modo; não dá para restaurar por cima."
+        for name in _key_files(key):
+            src = os.path.join(ARQUIVO, folder, name)
+            if os.path.exists(src):
+                os.replace(src, os.path.join(ESTADO, name))
+        try:
+            os.rmdir(os.path.join(ARQUIVO, folder))
+        except OSError:
+            pass
+        return True, "Execução restaurada."
+    return False, "ação inválida"
 
 
 def build_status(key):
@@ -651,6 +728,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, {"rows": rows[::-1]})
             if url.path == "/api/trades-all":
                 return self._send(200, {"rows": get_all_trades()})
+            if url.path == "/api/archived":
+                return self._send(200, {"rows": list_archived()})
             if url.path == "/api/fx":
                 return self._send(200, get_fx())
             if url.path == "/api/report":
@@ -796,6 +875,9 @@ class Handler(BaseHTTPRequestHandler):
             settings.set_keys(env, key, secret)
             return self._send(200, {"ok": True, "message": "Chave validada e salva.", "warnings": warnings,
                                     "status": settings.key_status(env)})
+        if path == "/api/archive":
+            ok, msg = do_archive(body)
+            return self._send(200 if ok else 400, {"ok": ok, "message": msg} if ok else {"error": msg})
         if path == "/api/action":
             ok, msg = do_action(body)
             return self._send(200 if ok else 400, {"ok": ok, "message": msg} if ok else {"error": msg})
