@@ -75,5 +75,6 @@
   "news_mode": 1,
   "news_veto_risk": 7,
   "news_model": "anthropic/claude-haiku-5.5",
-  "news_max_calls_per_day": 100
+  "news_max_calls_per_day": 100,
+  "max_wait_hours": 48
 }

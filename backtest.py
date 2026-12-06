@@ -80,20 +80,27 @@ def ema(values, period):
     return e
 
 
-def trend_ok(history, price, cfg):
-    """Filtro de tendência: só monta grid se o preço não estiver em queda.
-    Regras: preço acima da média móvel exponencial (EMA) e sem despencar nas últimas 24h."""
+def trend_reason(history, price, cfg):
+    """(liberado?, motivo em português). Filtro: preço acima da EMA e sem despencar nas últimas 24h."""
     if not cfg.get("trend_filter", True):
-        return True
+        return True, ""
     closes = [c[4] for c in history]
     period = cfg["trend_ema_hours"]
     if len(closes) < period:
-        return False
-    if price < ema(closes[-period * 3:], period):
-        return False
-    if price < closes[-24] * (1 - cfg["max_drop_24h_pct"] / 100):
-        return False
-    return True
+        return False, "histórico insuficiente para calcular a média"
+    why = []
+    e = ema(closes[-period * 3:], period)
+    if price < e:
+        why.append(f"preço {price:.6g} abaixo da média de {period}h ({e:.6g})")
+    ref = closes[-24]
+    if price < ref * (1 - cfg["max_drop_24h_pct"] / 100):
+        why.append(f"queda de {(1 - price / ref) * 100:.1f}% em 24h (limite {cfg['max_drop_24h_pct']}%)")
+    return (not why), "; ".join(why)
+
+
+def trend_ok(history, price, cfg):
+    """Filtro de tendência: só monta grid se o preço não estiver em queda."""
+    return trend_reason(history, price, cfg)[0]
 
 
 def size_for_loss(lo, hi, n, price, cfg, budget_usdt, equity, min_order):

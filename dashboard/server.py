@@ -69,6 +69,7 @@ EDITABLE = {
     "fee_paid_in_bnb": ("bool", None, None, "Taxas pagas em BNB (desconto 25%)"),
     "news_mode": ("int", 0, 2, "Notícias com LLM: 0 = desligado, 1 = só registrar, 2 = vetar moedas de risco alto"),
     "news_veto_risk": ("int", 1, 10, "Nota de risco (0-10) a partir da qual a moeda é vetada"),
+    "max_wait_hours": ("int", 0, 336, "Horas que uma moeda fixa espera o filtro antes de ser trocada por uma moeda apta (0 = nunca trocar)"),
     "loss_budget_pct": ("float", 0, 10, "Orçamento de perda por grid (% do capital; 0 = desligado)"),
 }
 
@@ -240,6 +241,9 @@ def build_detail(key, st, cfg):
         "stop_price": lo * (1 - sl / 100) if lo else 0,
         "paused_until": st.get("paused_until"), "out_since": st.get("out_since"),
         "last_seen": st.get("last_seen"),
+        "wait_reason": st.get("wait_reason"), "idle_since": st.get("idle_since"),
+        "max_wait_hours": cfg.get("max_wait_hours", 0),
+        "release_pending": os.path.exists(os.path.join(ESTADO, "liberar_" + key)),
         "drawdown_pct": max(0.0, (1 - equity / cap) * 100),
         "drawdown_limit_pct": cfg.get("max_drawdown_pct", 15),
         "orders": orders,
@@ -875,6 +879,24 @@ class Handler(BaseHTTPRequestHandler):
             settings.set_keys(env, key, secret)
             return self._send(200, {"ok": True, "message": "Chave validada e salva.", "warnings": warnings,
                                     "status": settings.key_status(env)})
+        if path == "/api/release":
+            key = str(body.get("key", ""))
+            found = find_state(key) if KEY_RE.match(key) else None
+            if not found:
+                return self._err(400, "estado não encontrado")
+            st = found[1]
+            if service_info().get("active_state") not in ("active", "activating"):
+                return self._err(400, "O robô não está rodando. Inicie o serviço e tente de novo.")
+            if st["stopped"]:
+                return self._err(400, "Esta moeda está parada (stop/perda máxima). Use 'Reativar após parada' primeiro.")
+            if st["grid_active"]:
+                return self._err(400, "Esta moeda já tem grid ativo.")
+            if st.get("mode") == "live":
+                err = self._step_up(body)
+                if err:
+                    return self._err(403, err)
+            open(os.path.join(ESTADO, "liberar_" + key), "w").close()
+            return self._send(200, {"ok": True, "message": "Liberação pedida: o robô monta o grid no próximo ciclo (até ~20 s), ignorando o filtro de tendência."})
         if path == "/api/archive":
             ok, msg = do_archive(body)
             return self._send(200 if ok else 400, {"ok": ok, "message": msg} if ok else {"error": msg})

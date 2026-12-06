@@ -126,8 +126,13 @@ function renderHeader(s) {
   else if (d && d.stopped) { msg = `Robô parado: ${d.stop_reason || "parada"}. Use "Reativar após parada" e depois "Iniciar".`; bad = true; }
   else if (svc.available && svc.active_state === "active" && !d) { msg = waitingMessage(s.selector); }
   else if (d && d.paused_until && d.paused_until * 1000 > Date.now()) { msg = "Em pausa após stop-loss até " + when(d.paused_until) + "."; }
-  else if (d && !d.grid_active && svc.active_state === "active") { msg = "Sem grid ativo: aguardando o filtro de tendência liberar."; }
+  else if (d && !d.grid_active && svc.active_state === "active") { msg = waitMessage(d); }
   banner.textContent = msg;
+  // botão para o operador liberar a entrada manualmente (moeda sem grid, rodando, não parada)
+  const canRelease = d && !d.grid_active && !d.stopped && svc.active_state === "active";
+  if (canRelease && !d.release_pending && msg && !bad) {
+    banner.append(" ", el("button", { class: "btn small primary", text: "Liberar entrada agora", onclick: () => releaseNow(d) }));
+  }
   banner.classList.toggle("hidden", !msg);
   banner.classList.toggle("bad", bad);
 
@@ -137,6 +142,28 @@ function renderHeader(s) {
     b.disabled = (a === "start" && running) || (a === "stop" && !running) || (a === "stop_service" && !running)
       || (a === "cancel_stop" && !s.stop_file) || (a === "reset" && (running || !(d && d.stopped)));
   }
+}
+
+function waitMessage(d) {
+  const sym = d.symbol;
+  if (d.release_pending) return `Liberação pedida para ${sym}: o robô monta o grid no próximo ciclo (até ~20 s).`;
+  const h = d.idle_since ? (Date.now() / 1000 - d.idle_since) / 3600 : 0;
+  const dur = h >= 1 ? `${Math.floor(h)}h${String(Math.round((h % 1) * 60)).padStart(2, "0")}` : `${Math.round(h * 60)} min`;
+  let m = `Sem grid ativo em ${sym}` + (d.idle_since ? ` há ${dur}` : "") + ": " + (d.wait_reason || "aguardando o filtro de tendência liberar") + ".";
+  if (d.max_wait_hours && d.idle_since) {
+    const left = d.max_wait_hours - h;
+    m += left > 0 ? ` Se continuar assim, o robô troca por uma moeda apta em ${left >= 1 ? Math.floor(left) + "h" : Math.round(left * 60) + " min"}.` : " Troca por moeda apta iminente.";
+  }
+  return m;
+}
+
+async function releaseNow(d) {
+  const live = d.mode === "live";
+  if (!confirm(`Liberar ${d.symbol} agora? O robô vai montar o grid ignorando o filtro de tendência (a moeda pode estar em queda e o stop-loss continua valendo).`)) return;
+  const body = { key: d.key };
+  if (live) { const pw = prompt("Modo REAL: digite a senha do painel para confirmar."); if (!pw) return; body.password = pw; }
+  try { const r = await api("/api/release", body); toast(r.message, "good"); } catch (e) { toast(e.message, "bad"); }
+  setTimeout(refresh, 1500);
 }
 
 function waitingMessage(sel) {

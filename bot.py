@@ -36,7 +36,7 @@ import time
 import uuid
 
 import settings
-from backtest import HERE, geometric_levels, load_config, plan_grid, size_for_loss, trend_ok
+from backtest import HERE, geometric_levels, load_config, plan_grid, size_for_loss, trend_ok, trend_reason
 from binance_api import (LIVE_URL, PUBLIC_DATA_URL, TESTNET_URL, BinanceAPI,
                          BinanceError, SymbolFilters)
 
@@ -254,6 +254,7 @@ class GridBot:
         self.state_path = os.path.join(d, f"{mode}_{symbol}.json")
         self.trades_path = os.path.join(d, f"{mode}_{symbol}_trades.csv")
         self.log_path = os.path.join(d, f"{mode}_{symbol}.log")
+        self.release_path = os.path.join(d, f"liberar_{mode}_{symbol}")
         self.equity_path = os.path.join(d, f"{mode}_{symbol}_equity.csv")
         self.last_report = 0
         self.last_wait_log = 0
@@ -324,15 +325,36 @@ class GridBot:
             return False
 
         if not st["grid_active"]:
-            if st["paused_until"] and now < st["paused_until"]:
+            if st.get("idle_since") is None:
+                st["idle_since"] = now
+            manual = False
+            if os.path.exists(self.release_path):          # liberação manual pedida no painel (vale 10 min)
+                manual = time.time() - os.path.getmtime(self.release_path) < 600
+                try:
+                    os.remove(self.release_path)
+                except OSError:
+                    pass
+            if not manual and st["paused_until"] and now < st["paused_until"]:
+                st["wait_reason"] = "em pausa após stop-loss"
+                self.save()
                 return True
             hist = self.ex.klines(self.cfg["kline_interval"], 500)
-            if not trend_ok(hist, price, self.cfg):
+            ok, why = trend_reason(hist, price, self.cfg)
+            if manual:
+                self.log(f"LIBERAÇÃO MANUAL pelo operador: montando o grid ignorando o filtro de tendência"
+                         + (f" ({why})" if why else "") + ".")
+                st["paused_until"] = None
+            elif not ok:
+                st["wait_reason"] = why
                 if now - self.last_wait_log > 3600:
-                    self.log(f"Aguardando: tendência de queda em {self.symbol} (preço {price:.6g}). Sem grid por enquanto.")
+                    self.log(f"Aguardando: {why}. Sem grid por enquanto.")
                     self.last_wait_log = now
+                self.save()
                 return True
+            st["wait_reason"] = None
             self.setup(price, hist)
+            if st["grid_active"]:
+                st["idle_since"] = None
             self.save()
             return True
 
@@ -752,7 +774,8 @@ def run_from_settings():
     resume = [sym for sym in active_symbols(mode) if sym not in explicit]
     runners = []
     for sl in slots:
-        r = {"slot": sl, "bot": None, "next_try": 0.0, "thread": None, "result": None, "dead": False}
+        r = {"slot": sl, "bot": None, "next_try": 0.0, "thread": None, "result": None, "dead": False,
+             "fixed": sl["symbol"] != "auto"}
         if sl["symbol"] == "auto" and resume:
             sym = resume.pop(0)
             claimed.add(sym)
@@ -856,6 +879,18 @@ def run_from_settings():
                 except Exception as e:
                     b.log(f"Erro no ciclo (vou tentar de novo): {e}")
                     alive = True
+                # moeda fixa esperando o filtro por tempo demais e sem posição: troca por uma moeda apta
+                mw = cfg.get("max_wait_hours", 0)
+                st = b.st
+                if (mw and r["fixed"] and not st["grid_active"] and not st["stopped"] and st.get("idle_since")
+                        and now - st["idle_since"] >= mw * 3600
+                        and st["base"] * (st.get("last_price") or 0) < 5):
+                    say(f"{b.symbol}: {mw}h sem poder operar ({st.get('wait_reason') or 'filtro'}). "
+                        "Trocando por uma moeda apta do screener (esta moeda fica fora até reiniciar).")
+                    st["stopped"], st["stop_reason"] = True, "trocada após espera longa"
+                    b.save()
+                    r["bot"], r["fixed"], r["next_try"] = None, False, 0.0
+                    r["slot"] = dict(r["slot"], symbol="auto")
             if now - last_snap >= max(cfg["report_every_minutes"], 1) * 60:
                 snapshot()
                 last_snap = now
