@@ -302,6 +302,8 @@ async function renderTab(force) {
     if (atBottom || force) pre.scrollTop = pre.scrollHeight;
   } else if (activeTab === "screener") {
     if (force || !box.dataset.loaded) await renderScreener(box);
+  } else if (activeTab === "report") {
+    if (force || !box.dataset.loaded) await renderReport(box);
   } else if (activeTab === "news") {
     await renderNews(box);
   } else if (activeTab === "config") {
@@ -536,6 +538,27 @@ function coinCell(symbol, name) {
   td.addEventListener("mouseenter", () => showTip(td, tip));
   td.addEventListener("mouseleave", hideTip);
   return td;
+}
+
+async function renderReport(box, days) {
+  days = days || 7;
+  const j = await api("/api/report?days=" + days).catch(() => null);
+  if (!j) return;
+  box.dataset.loaded = "1";
+  const sel = el("select", {}, ...[1, 3, 7, 14, 30].map((d) => el("option", { value: String(d), text: d + (d === 1 ? " dia" : " dias") })));
+  sel.value = String(days);
+  sel.addEventListener("change", () => renderReport(box, parseInt(sel.value, 10)));
+  const save = el("button", { class: "btn primary", text: "Salvar como .md", onclick: () => {
+    const blob = new Blob([j.markdown], { type: "text/markdown;charset=utf-8" });
+    const a = el("a", { href: URL.createObjectURL(blob), download: "relatorio-robo-" + new Date().toISOString().slice(0, 10) + ".md" });
+    document.body.append(a); a.click(); a.remove();
+  } });
+  const copy = el("button", { class: "btn", text: "Copiar texto", onclick: async () => {
+    try { await navigator.clipboard.writeText(j.markdown); toast("Relatório copiado.", "good"); } catch (e) { toast("Não consegui copiar; use Salvar.", "bad"); }
+  } });
+  box.replaceChildren(el("div", { class: "inline" }, el("span", { text: "Período:" }), sel, save, copy),
+    el("p", { class: "note", text: "Resumo do período para analisar onde melhorar. Salve o .md e envie na conversa." }),
+    el("pre", { class: "log", text: j.markdown }));
 }
 
 async function renderNews(box) {

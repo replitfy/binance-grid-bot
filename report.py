@@ -23,68 +23,81 @@ def js(path):
         return None
 
 
-def main():
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--days", type=int, default=7)
-    ap.add_argument("--mode", default=None)
-    a = ap.parse_args()
+def build(days=7, mode=None):
+    """Relatório em Markdown."""
     cfg = js(os.path.join(HERE, "config.json")) or {}
-    mode = a.mode or (js(os.path.join(HERE, "bot_settings.json")) or {}).get("mode", "paper")
-    since = (datetime.datetime.now() - datetime.timedelta(days=a.days)).isoformat(timespec="seconds")
-    out = [f"RELATÓRIO {a.days} dias | modo {mode} | gerado {datetime.datetime.now():%Y-%m-%d %H:%M}"]
+    mode = mode or (js(os.path.join(HERE, "bot_settings.json")) or {}).get("mode", "paper")
+    since = (datetime.datetime.now() - datetime.timedelta(days=days)).isoformat(timespec="seconds")
+    out = [f"# Relatório do robô — últimos {days} dias",
+           f"Modo: **{mode}** · gerado em {datetime.datetime.now():%d/%m/%Y %H:%M}", ""]
     keys = ["grid_step_pct", "min_range_pct", "max_range_pct", "stop_loss_pct", "max_drawdown_pct", "max_drop_24h_pct",
             "loss_budget_pct", "news_mode", "news_veto_risk", "fee_paid_in_bnb", "trend_ema_hours"]
-    out.append("Parâmetros: " + ", ".join(f"{k}={cfg.get(k)}" for k in keys))
+    out += ["## Parâmetros", ", ".join(f"`{k}={cfg.get(k)}`" for k in keys), ""]
 
+    out.append("## Carteira")
     pf = [r for r in rd(os.path.join(ESTADO, f"portfolio-{mode}.csv")) if r["quando"] >= since]
     if pf:
         eq = [float(r["patrimonio"]) for r in pf]
         peak, dd = eq[0], 0.0
         for v in eq:
             peak = max(peak, v); dd = max(dd, (1 - v / peak) * 100)
-        out.append(f"Carteira: início {eq[0]:.2f} -> fim {eq[-1]:.2f} ({(eq[-1]/eq[0]-1)*100:+.2f}%) | mín {min(eq):.2f} máx {max(eq):.2f} | queda máx {dd:.2f}%")
+        out += [f"- Início: {eq[0]:.2f} → fim: **{eq[-1]:.2f}** ({(eq[-1]/eq[0]-1)*100:+.2f}%)",
+                f"- Mínimo {min(eq):.2f} · máximo {max(eq):.2f} · queda máxima {dd:.2f}%"]
     else:
-        out.append("Carteira: sem registros no período.")
+        out.append("- Sem registros no período.")
 
-    out.append("\nPOR MOEDA")
-    for sp in sorted(glob.glob(os.path.join(ESTADO, f"{mode}_*_trades.csv"))):
+    out += ["", "## Por moeda"]
+    files = sorted(glob.glob(os.path.join(ESTADO, f"{mode}_*_trades.csv")))
+    if files:
+        out += ["| Moeda | Ordens | Compras | Vendas | Retorno | Ciclos | Lucro do grid | Taxas | Stop-loss |", "|---|---|---|---|---|---|---|---|---|"]
+    for sp in files:
         sym = os.path.basename(sp)[len(mode) + 1:-len("_trades.csv")]
         tr = [r for r in rd(sp) if r["quando"] >= since]
-        buys = sum(r["lado"] == "BUY" for r in tr); sells = len(tr) - buys
+        buys = sum(r["lado"] == "BUY" for r in tr)
         st = js(os.path.join(ESTADO, f"{mode}_{sym}.json")) or {}
         eqc = [float(r["patrimonio"]) for r in rd(os.path.join(ESTADO, f"{mode}_{sym}_equity.csv")) if r["quando"] >= since]
         ret = f"{(eqc[-1]/eqc[0]-1)*100:+.2f}%" if len(eqc) > 1 and eqc[0] else "n/d"
-        notes = collections.Counter(r["obs"] for r in tr if r["obs"])
-        out.append(f"  {sym}: {len(tr)} ordens ({buys} compras/{sells} vendas) | retorno no período {ret} | ciclos {st.get('cycles','?')} | "
-                   f"lucro de grid {st.get('grid_profit','?')} | taxas {st.get('fees','?')} | stop-loss {st.get('stoplosses','?')} | "
-                   f"grids montados {st.get('grids_built','?')}" + (f" | obs: {dict(notes)}" if notes else ""))
-    if not glob.glob(os.path.join(ESTADO, f"{mode}_*_trades.csv")):
-        out.append("  nenhuma operação registrada (robô ficou em caixa).")
+        gp, fe = st.get("grid_profit"), st.get("fees")
+        out.append(f"| {sym} | {len(tr)} | {buys} | {len(tr)-buys} | {ret} | {st.get('cycles','?')} | "
+                   f"{gp if gp is None else round(gp, 4)} | {fe if fe is None else round(fe, 4)} | {st.get('stoplosses','?')} |")
+    if not files:
+        out.append("- Nenhuma operação registrada (o robô ficou em caixa).")
 
     try:
-        j = subprocess.run(["journalctl", "-u", "binance-bot", "--since", f"{a.days} days ago", "--no-pager", "-o", "cat"],
-                           capture_output=True, text=True, timeout=60).stdout.splitlines()
+        j = subprocess.run(["journalctl", "-u", "binance-bot", "--since", f"{days} days ago", "--no-pager", "-o", "cat"],
+                           capture_output=True, text=True, timeout=15).stdout.splitlines()
     except Exception:
         j = []
-    out.append(f"\nDECISÕES DO SELETOR (journal, {len(j)} linhas)")
     sel = [l for l in j if "Seleção:" in l]
-    out.append(f"  rodadas: {len(sel)} | sem candidata: {sum('candidatas: 0' in l for l in sel)}")
-    for l in sel[-3:]:
-        out.append("  " + l[:230])
-    for label, pat in (("stop-loss", "STOP-LOSS"), ("grids recusados (orçamento de perda)", "Grid recusado"),
-                       ("drawdown máximo", "drawdown"), ("falhas da LLM/notícias", "Notícias")):
-        out.append(f"  {label}: {sum(pat in l for l in j)} linhas")
+    out += ["", "## Decisões do seletor",
+            f"- Rodadas: {len(sel)} · sem candidata: {sum('candidatas: 0' in l for l in sel)}"]
+    for label, pat in (("Stop-loss", "STOP-LOSS"), ("Grids recusados (orçamento de perda)", "Grid recusado"),
+                       ("Drawdown máximo", "drawdown"), ("Falhas de notícias/LLM", "Notícias")):
+        out.append(f"- {label}: {sum(pat in l for l in j)} ocorrências")
+    if sel:
+        out += ["", "Últimas decisões:", ""] + [f"> {l[:230]}" for l in sel[-3:]]
+    if not j:
+        out.append("- (journal indisponível aqui; rode `python3 report.py` na VM para incluir esta seção)")
 
     nw = js(os.path.join(ESTADO, "news.json"))
     if nw:
         blk = {k: v for k, v in nw["items"].items() if v.get("blocked")}
-        out.append(f"\nNOTÍCIAS: {len(nw['items'])} moedas avaliadas na última análise, {len(blk)} vetadas | chamadas hoje {nw.get('calls')}")
+        out += ["", "## Notícias",
+                f"- {len(nw['items'])} moedas avaliadas na última análise, {len(blk)} vetadas · chamadas hoje: {nw.get('calls')}"]
         for k, v in list(blk.items())[:8]:
-            out.append(f"  {k}: risco {v['risk']} - {v['reason'][:120]}")
-    txt = "\n".join(out)
+            out.append(f"- **{k}**: risco {v['risk']} — {v['reason'][:120]}")
+    return "\n".join(out) + "\n"
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--days", type=int, default=7)
+    ap.add_argument("--mode", default=None)
+    a = ap.parse_args()
+    txt = build(a.days, a.mode)
     os.makedirs(os.path.join(HERE, "resultados"), exist_ok=True)
-    with open(os.path.join(HERE, "resultados", "relatorio.txt"), "w", encoding="utf-8") as f:
-        f.write(txt + "\n")
+    with open(os.path.join(HERE, "resultados", "relatorio.md"), "w", encoding="utf-8") as f:
+        f.write(txt)
     print(txt)
 
 

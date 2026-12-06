@@ -591,6 +591,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, {"rows": rows[::-1]})
             if url.path == "/api/trades-all":
                 return self._send(200, {"rows": get_all_trades()})
+            if url.path == "/api/report":
+                import report
+                days = max(1, min(60, int((qs.get("days") or ["7"])[0])))
+                return self._send(200, {"markdown": report.build(days), "days": days})
             if url.path == "/api/news":
                 nw = read_optional("news.json")
                 return self._send(200, {"news": nw, "names": names_for(list((nw or {}).get("items", {})))})
