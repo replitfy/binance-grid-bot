@@ -23,6 +23,7 @@ for _s in (_sys.stdout, _sys.stderr):
         _s.reconfigure(encoding="utf-8")
     except Exception:
         pass
+import tzfix  # noqa: F401  (fuso de São Paulo)
 import argparse
 import csv
 import datetime

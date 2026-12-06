@@ -13,6 +13,9 @@ Uso:
   DASH_PW='minha senha' python dashboard/server.py --hash-password-env   # gera o hash
 """
 import argparse
+import os as _os, sys as _sys
+_sys.path.insert(0, _os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))
+import tzfix  # noqa: F401,E402  (fuso de São Paulo)
 import csv
 import getpass
 import hashlib

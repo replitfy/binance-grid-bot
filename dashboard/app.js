@@ -24,7 +24,8 @@ function px(v) {
   const d = v >= 1000 ? 2 : v >= 1 ? 4 : v >= 0.01 ? 5 : 8;
   return Number(v.toFixed(d)).toString();
 }
-const when = (ts) => (ts ? new Date(ts * 1000).toLocaleString("pt-BR") : "–");
+const TZ = "America/Sao_Paulo";   // horário de Brasília em todo o painel
+const when = (ts) => (ts ? new Date(ts * 1000).toLocaleString("pt-BR", { timeZone: TZ }) : "–");
 function toast(msg, kind) {
   const t = el("div", { class: "t " + (kind || ""), text: msg });
   $("toast").append(t);
@@ -86,7 +87,7 @@ async function refresh() {
     $("chart").classList.add("hidden");
   }
   renderTab();
-  $("updated").textContent = "atualizado " + new Date().toLocaleTimeString("pt-BR");
+  $("updated").textContent = "atualizado " + new Date().toLocaleTimeString("pt-BR", { timeZone: TZ });
 }
 
 function renderHeader(s) {
@@ -134,7 +135,7 @@ function renderHeader(s) {
 
 function waitingMessage(sel) {
   if (!sel) return "Aguardando a primeira seleção de moedas (o screener leva cerca de 1 minuto).";
-  const hh = (t) => new Date(t * 1000).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
+  const hh = (t) => new Date(t * 1000).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit", timeZone: TZ });
   let m = `Em caixa. Última seleção às ${hh(sel.ts)}: ${sel.total} moedas analisadas, ${sel.trend_ok} passaram no filtro de tendência`;
   if (sel.dropped_max_dd.length) m += `, mas ${sel.dropped_max_dd.length} foram descartadas por já terem atingido a perda máxima no backtest (${sel.dropped_max_dd.slice(0, 6).map((x) => x.replace("USDT", "")).join(", ")}${sel.dropped_max_dd.length > 6 ? "…" : ""})`;
   m += sel.candidates.length ? `. Candidatas: ${sel.candidates.length}.` : ". Nenhuma candidata.";
@@ -576,7 +577,7 @@ async function renderNews(box) {
   if (!j) return;
   const n = j.news;
   if (!n) return box.replaceChildren(el("p", { class: "muted", text: "Ainda sem análise. Ela roda junto com o seletor (a cada hora) e só para moedas aprovadas pelo filtro de tendência. Precisa da chave do OpenRouter (aba Operação) e do parâmetro de notícias ligado (aba Parâmetros)." }));
-  const hh = new Date(n.ts * 1000).toLocaleString("pt-BR");
+  const hh = new Date(n.ts * 1000).toLocaleString("pt-BR", { timeZone: TZ });
   const errs = Object.keys(n.errors || {});
   const items = Object.entries(n.items).sort((a, b) => b[1].risk - a[1].risk);
   const rows = items.map(([sym, it]) => {

@@ -1,6 +1,7 @@
 """Relatório de uma semana (ou N dias) para analisar onde melhorar.
 Uso: python3 report.py [--days 7] [--mode paper]   -> imprime e grava resultados/relatorio.txt
 Só resume dados que já existem (estado/*.csv|json e o journal do serviço). Não envia nada para fora."""
+import tzfix  # noqa: F401
 import argparse, csv, datetime, glob, json, os, re, subprocess, collections
 
 HERE = os.path.dirname(os.path.abspath(__file__))
