@@ -625,6 +625,7 @@ function renderWallet(box) {
         el("div", { class: "sub", text: w.capital ? ((pnl / w.capital) * 100).toFixed(2) + "%" : "" })),
       el("div", { class: "card" }, el("div", { class: "lbl", text: "Capital configurado" }), el("div", { class: "val", text: usd(w.total_configured) }),
         el("div", { class: "sub", text: `alocado ${usd(w.allocated)} · livre ${usd(free)}` }))),
+    w.capital > w.total_configured + 0.5 ? el("div", { class: "warnbox", text: `Atenção: o capital em uso (${usd(w.capital)}) passa do configurado (${usd(w.total_configured)}). Isso acontece quando um estado antigo é retomado com capital maior que o alocado à moeda. Atualize o robô e reinicie: ele reduz cada moeda ao valor alocado.` }) : null,
     el("p", { class: "note", text: `Modo atual: ${w.mode}. Os totais somam só as linhas "operando" e "em caixa" do modo atual. Linhas apagadas (antigo, outro modo, parado) são estados de execuções anteriores e NÃO entram na soma. Clique numa linha para ver os detalhes da moeda.` }),
     el("div", { class: "scroll" }, el("table", {},
       el("thead", {}, el("tr", {}, ...["Moeda", "Situação", "Modo", "Capital", "Patrimônio", "Resultado", "Ciclos", "Última atualização", ""].map((h) => el("th", { text: h })))),

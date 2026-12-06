@@ -281,6 +281,24 @@ class GridBot:
                 "grids_built": 0, "stoplosses": 0, "out_since": None,
                 "paused_until": None, "stopped": False, "stop_reason": None}
 
+    def fit_capital(self, allowed):
+        """Garante que um estado retomado nunca use mais do que o capital alocado à moeda agora.
+        Se o estado antigo tinha capital maior: zera a posição a mercado e reduz ao valor alocado."""
+        st = self.st
+        if st["capital"] <= allowed + 0.01:
+            return
+        price = self.ex.refresh()
+        self.log(f"Capital deste estado (${st['capital']:.2f}) é maior que o alocado (${allowed:.2f}): reduzindo ao alocado.")
+        if st["grid_active"] or st["orders"] or st["base"] * price >= 1:
+            self.liquidate(price, "reduzir ao capital alocado")
+        new = round(min(allowed, st["usdt"]), 2)
+        st["capital"], st["usdt"], st["base"] = new, new, 0.0
+        if isinstance(self.ex, PaperExchange):
+            self.ex.bal = {"quote": new, "base": 0.0}
+            self.ex.orders = {}
+        self.log(f"Capital desta moeda agora: ${new:.2f}.")
+        self.save()
+
     def save(self):
         if isinstance(self.ex, PaperExchange):
             self.st["paper_exchange"] = self.ex.dump()
@@ -767,7 +785,10 @@ def run_from_settings():
     def make_bot(symbol, capital):
         c = dict(cfg, capital_usdt=capital)
         ex = LiveExchange(api, symbol, c) if api else PaperExchange(public, symbol, c, capital)
-        return GridBot(ex, c, mode, symbol)
+        b = GridBot(ex, c, mode, symbol)
+        if mode != "replay":
+            b.fit_capital(capital)
+        return b
 
     explicit = {x["symbol"] for x in slots if x["symbol"] != "auto"}
     claimed = set(explicit)
