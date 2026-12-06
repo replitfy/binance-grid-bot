@@ -89,3 +89,4 @@ tr.m-top td{background:#12263d;color:var(--blue)}
 tr.m-now td{background:#3a3210;color:var(--yellow)}
 tr.m-stop td{background:#3b1717;color:var(--red)}
 td.wrap{white-space:normal;text-align:left;min-width:180px;max-width:420px}
+tr.trading td{background:#14361f}tr.trading td.coin{color:var(--green);font-weight:700}table.dense tr.trading td:first-child{background:#14361f}

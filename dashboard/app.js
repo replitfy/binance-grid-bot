@@ -302,6 +302,7 @@ async function renderTab(force) {
     if (atBottom || force) pre.scrollTop = pre.scrollHeight;
   } else if (activeTab === "screener") {
     if (force || !box.dataset.loaded) await renderScreener(box);
+    else if (scrData && activeKey() !== box.dataset.active) drawScreener(box);   // só redesenha se mudou a moeda negociada
   } else if (activeTab === "report") {
     if (force || !box.dataset.loaded) await renderReport(box);
   } else if (activeTab === "news") {
@@ -479,7 +480,15 @@ function showTip(target, text) {
 const hideTip = () => tipEl.classList.add("hidden");
 document.addEventListener("scroll", hideTip, true);
 
+function activeList() {
+  const ls = lastStatus || {};
+  const mode = (ls.portfolio && ls.portfolio.mode) || (ls.detail && ls.detail.mode);
+  return (ls.states || []).filter((x) => x.grid_active && !x.stopped && (!mode || x.mode === mode)).map((x) => x.symbol);
+}
+const activeKey = () => activeList().slice().sort().join(",");
+
 function drawScreener(box) {
+  box.dataset.active = activeKey();
   const j = scrData;
   const col = SCR_COLS.find((c) => c.k === scrSort.k) || SCR_COLS[2];
   const val = (r) => (col.str ? r[col.k] : col.bool ? (r[col.k] === "True" ? 1 : 0) : parseFloat(r[col.k]));
@@ -507,7 +516,8 @@ function drawScreener(box) {
     });
     tr0.append(th);
   }
-  const body = rows.map((r) => el("tr", {}, ...SCR_COLS.map((c) => {
+  const active = new Set(activeList());
+  const body = rows.map((r) => el("tr", { class: active.has(r.symbol) ? "trading" : "" }, ...SCR_COLS.map((c) => {
     if (c.bool) {
       const yes = r[c.k] === "True";
       const good = c.bad ? !yes : yes;
@@ -517,8 +527,8 @@ function drawScreener(box) {
       const tk = r.symbol.replace("USDT", "");
       const nm = scrData.names && scrData.names[r.symbol];
       const tip = !nm ? `${tk}: nome não encontrado na CoinGecko` : nm.toUpperCase() === tk.toUpperCase() ? nm : `${nm} (${tk})`;
-      const td = el("td", { class: "coin", text: r[c.k] });
-      td.addEventListener("mouseenter", () => showTip(td, tip));
+      const td = el("td", { class: "coin", text: (active.has(r.symbol) ? "● " : "") + r[c.k] });
+      td.addEventListener("mouseenter", () => showTip(td, (active.has(r.symbol) ? "NEGOCIANDO AGORA — " : "") + tip));
       td.addEventListener("mouseleave", hideTip);
       return td;
     }
@@ -526,7 +536,7 @@ function drawScreener(box) {
     return el("td", { class: c.color ? (v >= 0 ? "pos" : "neg") : "", text: c.f(v) });
   })));
   box.replaceChildren(head,
-    el("p", { class: "note", text: "Backtest de ~38 dias (cerca de 5 semanas) com as regras atuais. Clique no título de uma coluna para ordenar e passe o mouse no (i) para ver o que ela significa. Passe o mouse no nome da moeda para ver o nome completo (fonte: CoinGecko; em moedas pequenas pode divergir)." }),
+    el("p", { class: "note", text: "Backtest de ~38 dias (cerca de 5 semanas) com as regras atuais. Clique no título de uma coluna para ordenar e passe o mouse no (i) para ver o que ela significa. A moeda marcada com ● e linha verde é a que o robô está negociando agora. Passe o mouse no nome da moeda para ver o nome completo (fonte: CoinGecko; em moedas pequenas pode divergir)." }),
     el("div", { class: "scroll" }, el("table", { class: "dense" }, el("thead", {}, tr0), el("tbody", {}, ...body))));
 }
 
