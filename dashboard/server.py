@@ -70,6 +70,7 @@ EDITABLE = {
     "news_mode": ("int", 0, 2, "Notícias com LLM: 0 = desligado, 1 = só registrar, 2 = vetar moedas de risco alto"),
     "news_veto_risk": ("int", 1, 10, "Nota de risco (0-10) a partir da qual a moeda é vetada"),
     "max_wait_hours": ("int", 0, 336, "Horas que uma moeda sem grid espera o filtro antes de o slot trocar por uma moeda apta (0 = nunca trocar)"),
+    "selector_allow_dd": ("int", 0, 1, "Seletor flexível: 1 = se não houver moeda limpa, aceita moedas que bateram a perda máxima no backtest (mais arriscado)"),
     "loss_budget_pct": ("float", 0, 10, "Orçamento de perda por grid (% do capital; 0 = desligado)"),
 }
 

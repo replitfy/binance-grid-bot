@@ -705,6 +705,16 @@ def _screener_pick(claimed, cfg=None):
     info["dropped_claimed"] = [r["symbol"] for r in apt if r["hit_max_dd"] == "False" and r["symbol"] in claimed]
     ok = [r for r in apt if r["hit_max_dd"] == "False" and r["symbol"] not in claimed]
     ok.sort(key=lambda r: float(r["grid_ret_pct"]), reverse=True)
+    info["allow_dd"] = bool(cfg and cfg.get("selector_allow_dd"))
+    info["fallback_dd"] = False
+    if not ok and info["allow_dd"]:
+        # modo flexível: sem candidata limpa, aceita moedas que bateram a perda máxima no backtest.
+        # Só moedas líquidas (volume 24h >= US$ 20 mi), das mais "de vai e volta" (menor tendência) para as demais.
+        # Ainda exige o filtro de tendência de agora. (A queda máxima não serve de critério: todas batem o teto de 15%.)
+        ok = [r for r in apt if r["hit_max_dd"] == "True" and r["symbol"] not in claimed
+              and float(r.get("volume_24h_musd") or 0) >= 20]
+        ok.sort(key=lambda r: (float(r["choppiness_er14d"]), -float(r["volume_24h_musd"])))
+        info["fallback_dd"] = bool(ok)
     info["news_mode"] = int(cfg.get("news_mode", 0)) if cfg else 0
     info["dropped_news"] = []
     if ok and info["news_mode"] >= 1:
@@ -745,7 +755,7 @@ def selector_summary(info):
         txt += f" | {len(info['dropped_claimed'])} já em uso"
     if info.get("dropped_news"):
         txt += f" | {len(info['dropped_news'])} vetadas por notícias ({', '.join(x[:-4] for x in info['dropped_news'][:5])})"
-    txt += f" | candidatas: {len(info['candidates'])}"
+    txt += f" | candidatas: {len(info['candidates'])}" + (" (modo flexível: moedas que bateram a perda máxima no backtest)" if info.get("fallback_dd") else "")
     return txt
 
 
