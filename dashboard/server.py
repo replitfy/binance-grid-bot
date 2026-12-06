@@ -293,8 +293,14 @@ def build_wallet(states):
                      "capital": st["capital"], "equity": eq, "pnl": eq - st["capital"],
                      "pnl_pct": (eq / st["capital"] - 1) * 100 if st["capital"] else 0.0,
                      "cycles": st.get("cycles", 0), "mtime": mt})
-    return {"mode": mode, "total_configured": s["capital_usdt"], "slots": s["slots"],
-            "allocated": sum(x["capital"] for x in s["slots"]), "capital": cap_t, "equity": eq_t, "rows": rows}
+    allocated = sum(x["capital"] for x in s["slots"])
+    # slots que ainda não têm moeda (procurando ou sem candidata): o dinheiro está em caixa, só não tem linha própria
+    n_counted = sum(1 for r in rows if r["counted"])
+    idle_slots = max(0, len(s["slots"]) - n_counted)
+    idle_cash = max(0.0, allocated - cap_t) if idle_slots else 0.0
+    return {"mode": mode, "total_configured": s["capital_usdt"], "slots": s["slots"], "allocated": allocated,
+            "capital": cap_t + idle_cash, "equity": eq_t + idle_cash, "idle_cash": idle_cash,
+            "idle_slots": idle_slots, "rows": rows}
 
 
 ARQUIVO = os.path.join(ESTADO, "arquivo")
