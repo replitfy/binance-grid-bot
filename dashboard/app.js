@@ -210,7 +210,8 @@ function renderCards(d, pf) {
   bar.style.width = used + "%";
   bar.style.background = used > 66 ? "var(--red)" : used > 33 ? "var(--yellow)" : "var(--green)";
   $("c-dd-sub").textContent = `limite de parada ${d.drawdown_limit_pct}%`;
-  set("c-pos", `${d.base.toPrecision(4)} ${d.symbol.replace("USDT", "")}`);
+  const qty = d.base >= 1000 ? Math.round(d.base).toLocaleString("pt-BR") : d.base >= 1 ? d.base.toLocaleString("pt-BR", { maximumFractionDigits: 4 }) : d.base.toPrecision(4);
+  set("c-pos", `${qty} ${d.symbol.replace("USDT", "")}`);
   $("c-pos-sub").textContent = `≈ ${usd(d.base_value)} · livre ${usd(d.usdt)}`;
 }
 

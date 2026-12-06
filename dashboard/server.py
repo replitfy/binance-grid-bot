@@ -261,6 +261,10 @@ def read_optional(name):
 def get_portfolio_points():
     mode = settings.load()["mode"]
     rows = tail_csv(os.path.join(ESTADO, f"portfolio-{mode}.csv"), 5000)
+    if rows:   # só a parte depois da última mudança de capital total em uso
+        last = rows[-1]["capital"]
+        cut = max((i + 1 for i, r in enumerate(rows) if r["capital"] != last), default=0)
+        rows = rows[cut:]
     step = max(1, len(rows) // 600)
     rows = rows[::step] + ([rows[-1]] if rows and (len(rows) - 1) % step else [])
     return [{"t": r["quando"], "equity": float(r["patrimonio"])} for r in rows]
@@ -421,8 +425,19 @@ def get_log(key, n):
     return []
 
 
+def _after_capital_change(rows, field="patrimonio"):
+    """Corta a série no último salto brusco (>25% entre dois registros seguidos). Com a regra de perda máxima
+    (15%), uma variação dessas só acontece quando o capital da moeda foi redefinido, não por mercado."""
+    cut = 0
+    for i in range(1, len(rows)):
+        a, b = float(rows[i - 1][field]), float(rows[i][field])
+        if a > 0 and abs(b / a - 1) > 0.25:
+            cut = i
+    return rows[cut:]
+
+
 def get_equity(key):
-    rows = tail_csv(os.path.join(ESTADO, key + "_equity.csv"), 5000)
+    rows = _after_capital_change(tail_csv(os.path.join(ESTADO, key + "_equity.csv"), 5000))
     step = max(1, len(rows) // 600)
     rows = rows[::step] + ([rows[-1]] if rows and (len(rows) - 1) % step else [])
     return [{"t": r["quando"], "equity": float(r["patrimonio"]), "price": float(r["preco"])} for r in rows]
