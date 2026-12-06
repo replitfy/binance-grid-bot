@@ -269,19 +269,24 @@ async function renderTab(force) {
     if (force || !box.dataset.loaded) await renderOps(box);
   } else if (activeTab === "orders") {
     if (!d || !d.grid_active) return box.replaceChildren(el("p", { class: "muted", text: "Nenhuma ordem aberta." }));
-    const pct = (x) => ((x / d.price - 1) * 100).toFixed(2).replace(".", ",") + "%";
-    const mark = (cls, label, price, note) => el("tr", { class: "mark " + cls },
-      el("td", { text: label }), el("td", { text: "" }), el("td", { text: px(price) }), el("td", { text: pct(price) + " do preço" }),
-      el("td", { colspan: "2", text: note }));
-    const rows = d.orders.map((o) => ({ price: o.price, row: tr(o.level, el("td", { class: o.side, text: o.side === "buy" ? "COMPRA" : "VENDA" }), px(o.price), o.qty, usd(o.price * o.qty), o.status) }));
-    rows.push({ price: d.hi * 1.0000001, row: mark("m-top", "TOPO DA FAIXA", d.hi, "acima: sem venda de proteção; após 12h fora da faixa o grid é recentralizado") });
-    rows.push({ price: d.price, row: mark("m-now", "PREÇO ATUAL", d.price, d.symbol) });
-    rows.push({ price: d.stop_price, row: mark("m-stop", "STOP-LOSS", d.stop_price, "abaixo: vende tudo a mercado e pausa 24h") });
+    const pct = (x) => { const v = (x / d.price - 1) * 100; return (v > 0 ? "+" : "") + v.toFixed(2).replace(".", ",") + "%"; };
+    const cell = (cls, txt) => el("td", { class: cls, text: txt });
+    // colunas: Nível | Limite de compra | Limite de venda | Quantidade | Valor | Distância | Status
+    const mark = (cls, label, buyTxt, sellTxt, dist, note) => el("tr", { class: "mark " + cls },
+      cell("", label), cell("", buyTxt), cell("", sellTxt), el("td", { colspan: "2", text: note }), cell("", dist), cell("", ""));
+    const rows = d.orders.map((o) => ({ price: o.price, row: el("tr", {},
+      cell("", o.level),
+      cell("buy", o.side === "buy" ? px(o.price) : ""), cell("sell", o.side === "sell" ? px(o.price) : ""),
+      cell("", o.qty), cell("", usd(o.price * o.qty)), cell("", pct(o.price)), cell("", o.status)) }));
+    rows.push({ price: d.hi * 1.0000001, row: mark("m-top", "TOPO DA FAIXA", "", px(d.hi), pct(d.hi), "última venda do grid; acima dela, só recentraliza após 12h fora da faixa") });
+    rows.push({ price: d.price, row: mark("m-now", "PREÇO ATUAL", "", "", "", d.symbol + " em " + px(d.price)) });
+    rows.push({ price: d.stop_price, row: mark("m-stop", "STOP-LOSS", "", px(d.stop_price), pct(d.stop_price), "venda de proteção: vende tudo a mercado e pausa 24h") });
     rows.sort((x, y) => y.price - x.price);
-    box.replaceChildren(table(["Nível", "Lado", "Preço", "Quantidade", "Valor", "Status"], []),
-      el("p", { class: "note", text: "Ordens do par " + d.symbol + ". As linhas coloridas marcam o topo da faixa, o preço atual e o stop-loss." }));
-    const t = box.querySelector("tbody") || box.querySelector("table");
-    for (const r of rows) t.append(r.row);
+    box.replaceChildren(
+      el("p", { class: "note", text: "Ordens do par " + d.symbol + ". Limite de compra e limite de venda ficam em colunas separadas; as linhas coloridas marcam o topo da faixa, o preço atual e o stop-loss." }),
+      el("div", { class: "scroll" }, el("table", {},
+        el("thead", {}, el("tr", {}, ...["Nível", "Limite de compra", "Limite de venda", "Quantidade", "Valor", "Dist. do preço", "Status"].map((h) => el("th", { text: h })))),
+        el("tbody", {}, ...rows.map((r) => r.row)))));
   } else if (activeTab === "trades") {
     const j = await api("/api/trades-all").catch(() => ({ rows: [] }));
     if (!scrData) scrData = await api("/api/screener").catch(() => null);
