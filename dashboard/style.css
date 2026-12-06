@@ -84,3 +84,7 @@ table.dense th,table.dense td{padding:5px 6px;white-space:nowrap}
 table.dense th{white-space:normal;vertical-align:bottom;line-height:1.25}
 table.dense th:first-child,table.dense td:first-child{position:sticky;left:0;background:var(--panel);z-index:1}
 td.coin{cursor:help}
+tr.mark td{font-weight:700;border-top:1px solid var(--line)}
+tr.m-top td{background:#12263d;color:var(--blue)}
+tr.m-now td{background:#3a3210;color:var(--yellow)}
+tr.m-stop td{background:#3b1717;color:var(--red)}

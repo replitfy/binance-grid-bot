@@ -268,9 +268,20 @@ async function renderTab(force) {
   if (activeTab === "ops") {
     if (force || !box.dataset.loaded) await renderOps(box);
   } else if (activeTab === "orders") {
-    if (!d || !d.orders.length) return box.replaceChildren(el("p", { class: "muted", text: "Nenhuma ordem aberta." }));
-    box.replaceChildren(table(["Nível", "Lado", "Preço", "Quantidade", "Valor", "Status"], d.orders.map((o) =>
-      tr(o.level, el("td", { class: o.side, text: o.side === "buy" ? "COMPRA" : "VENDA" }), px(o.price), o.qty, usd(o.price * o.qty), o.status))));
+    if (!d || !d.grid_active) return box.replaceChildren(el("p", { class: "muted", text: "Nenhuma ordem aberta." }));
+    const pct = (x) => ((x / d.price - 1) * 100).toFixed(2).replace(".", ",") + "%";
+    const mark = (cls, label, price, note) => el("tr", { class: "mark " + cls },
+      el("td", { text: label }), el("td", { text: "" }), el("td", { text: px(price) }), el("td", { text: pct(price) + " do preço" }),
+      el("td", { colspan: "2", text: note }));
+    const rows = d.orders.map((o) => ({ price: o.price, row: tr(o.level, el("td", { class: o.side, text: o.side === "buy" ? "COMPRA" : "VENDA" }), px(o.price), o.qty, usd(o.price * o.qty), o.status) }));
+    rows.push({ price: d.hi * 1.0000001, row: mark("m-top", "TOPO DA FAIXA", d.hi, "acima: sem venda de proteção; após 12h fora da faixa o grid é recentralizado") });
+    rows.push({ price: d.price, row: mark("m-now", "PREÇO ATUAL", d.price, d.symbol) });
+    rows.push({ price: d.stop_price, row: mark("m-stop", "STOP-LOSS", d.stop_price, "abaixo: vende tudo a mercado e pausa 24h") });
+    rows.sort((x, y) => y.price - x.price);
+    box.replaceChildren(table(["Nível", "Lado", "Preço", "Quantidade", "Valor", "Status"], []),
+      el("p", { class: "note", text: "Ordens do par " + d.symbol + ". As linhas coloridas marcam o topo da faixa, o preço atual e o stop-loss." }));
+    const t = box.querySelector("tbody") || box.querySelector("table");
+    for (const r of rows) t.append(r.row);
   } else if (activeTab === "trades") {
     const j = await api("/api/trades-all").catch(() => ({ rows: [] }));
     if (!scrData) scrData = await api("/api/screener").catch(() => null);
