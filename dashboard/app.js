@@ -271,11 +271,12 @@ async function renderTab(force) {
     if (!d || !d.orders.length) return box.replaceChildren(el("p", { class: "muted", text: "Nenhuma ordem aberta." }));
     box.replaceChildren(table(["Nível", "Lado", "Preço", "Quantidade", "Valor", "Status"], d.orders.map((o) =>
       tr(o.level, el("td", { class: o.side, text: o.side === "buy" ? "COMPRA" : "VENDA" }), px(o.price), o.qty, usd(o.price * o.qty), o.status))));
-  } else if (activeTab === "trades" && selectedKey) {
-    const j = await api("/api/trades?key=" + encodeURIComponent(selectedKey)).catch(() => ({ rows: [] }));
-    if (!j.rows.length) return box.replaceChildren(el("p", { class: "muted", text: "Nenhuma operação ainda." }));
-    box.replaceChildren(table(["Quando", "Lado", "Nível", "Preço", "Qtd", "USDT", "Obs"], j.rows.map((r) =>
-      tr(r.quando.replace("T", " "), el("td", { class: r.lado === "BUY" ? "buy" : "sell", text: r.lado === "BUY" ? "COMPRA" : "VENDA" }),
+  } else if (activeTab === "trades") {
+    const j = await api("/api/trades-all").catch(() => ({ rows: [] }));
+    if (!scrData) scrData = await api("/api/screener").catch(() => null);
+    if (!j.rows.length) return box.replaceChildren(el("p", { class: "muted", text: "Nenhuma operação ainda. Elas aparecem aqui, de todas as moedas, assim que o robô comprar ou vender." }));
+    box.replaceChildren(table(["Quando", "Par", "Lado", "Nível", "Preço", "Qtd", "USDT", "Obs"], j.rows.map((r) =>
+      tr(r.quando.replace("T", " "), coinCell(r.par), el("td", { class: r.lado === "BUY" ? "buy" : "sell", text: r.lado === "BUY" ? "COMPRA" : "VENDA" }),
         r.nivel, r.preco, r.qtd, r.usdt, r.obs))));
   } else if (activeTab === "log") {
     const j = await api("/api/log?n=150&key=" + encodeURIComponent(selectedKey)).catch(() => ({ lines: [] }));
@@ -502,6 +503,16 @@ function drawScreener(box) {
   box.replaceChildren(head,
     el("p", { class: "note", text: "Backtest de ~38 dias (cerca de 5 semanas) com as regras atuais. Clique no título de uma coluna para ordenar e passe o mouse no (i) para ver o que ela significa. Passe o mouse no nome da moeda para ver o nome completo (fonte: CoinGecko; em moedas pequenas pode divergir)." }),
     el("div", { class: "scroll" }, el("table", { class: "dense" }, el("thead", {}, tr0), el("tbody", {}, ...body))));
+}
+
+function coinCell(symbol) {
+  const tk = symbol.replace("USDT", "");
+  const nm = scrData && scrData.names && scrData.names[symbol];
+  const tip = !nm ? tk : nm.toUpperCase() === tk.toUpperCase() ? nm : `${nm} (${tk})`;
+  const td = el("td", { class: "coin", text: symbol });
+  td.addEventListener("mouseenter", () => showTip(td, tip));
+  td.addEventListener("mouseleave", hideTip);
+  return td;
 }
 
 async function renderScreener(box) {

@@ -169,6 +169,21 @@ def tail_csv(path, n):
     return rows[-n:]
 
 
+def get_all_trades(limit=300):
+    """Operações de todas as moedas do modo atual, mais recentes primeiro."""
+    mode = settings.load()["mode"]
+    pre, suf = mode + "_", "_trades.csv"
+    out = []
+    for fn in os.listdir(ESTADO) if os.path.isdir(ESTADO) else []:
+        if fn.startswith(pre) and fn.endswith(suf):
+            sym = fn[len(pre):-len(suf)]
+            for r in tail_csv(os.path.join(ESTADO, fn), limit):
+                r["par"] = sym
+                out.append(r)
+    out.sort(key=lambda r: r.get("quando", ""), reverse=True)
+    return out[:limit]
+
+
 # --------------------------------------------------------------- detalhe
 def build_detail(key, st, cfg):
     sym = st["symbol"]
@@ -571,6 +586,8 @@ class Handler(BaseHTTPRequestHandler):
                     return self._send(200, {"points": get_equity(key)})
                 rows = tail_csv(os.path.join(ESTADO, key + "_trades.csv"), 100)
                 return self._send(200, {"rows": rows[::-1]})
+            if url.path == "/api/trades-all":
+                return self._send(200, {"rows": get_all_trades()})
             if url.path == "/api/portfolio":
                 return self._send(200, {"points": get_portfolio_points()})
             if url.path == "/api/screener":
