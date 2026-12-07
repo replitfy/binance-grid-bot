@@ -303,14 +303,24 @@ def avg_buy_price(key, cfg):
     return cost / held if held > 1e-12 else None
 
 
-def profit_qty(st, key, cfg):
-    """Quantidade das vendas abertas que dão lucro (preço de venda líquido de taxa acima do preço médio de compra)."""
-    avg = avg_buy_price(key, cfg)
-    if not avg:
-        return None
-    fee = 0.0 if cfg.get("fee_paid_in_bnb") else cfg["fee_rate"]
-    return sum(o["qty"] for o in st.get("orders", {}).values()
-               if o.get("side") == "sell" and o["price"] * (1 - fee) > avg)
+def sell_stats(key):
+    """(vendas com lucro, total de vendas executadas) da moeda, a partir do histórico de operações.
+    Conta só as vendas de grid (que trazem o lucro do ciclo no registro); vendas a mercado de encerramento não entram."""
+    wins = total = 0
+    try:
+        with open(os.path.join(ESTADO, key + "_trades.csv"), encoding="utf-8", newline="") as f:
+            for r in csv.DictReader(f):
+                if r["lado"] != "SELL" or not (r.get("obs") or "").startswith("lucro do ciclo"):
+                    continue
+                total += 1
+                try:
+                    if float(r["obs"].split()[-1]) > 0:
+                        wins += 1
+                except ValueError:
+                    pass
+    except (OSError, KeyError):
+        pass
+    return wins, total
 
 
 def build_wallet(states):
@@ -344,7 +354,7 @@ def build_wallet(states):
                      "capital": st["capital"], "equity": eq, "pnl": eq - st["capital"],
                      "avg_buy": avg_buy_price(k, _bt.load_config()), "price": price,
                      "target": min((o["price"] for o in st.get("orders", {}).values() if o.get("side") == "sell"), default=None),
-                     "profit_qty": profit_qty(st, k, _bt.load_config()),
+                     "wins": sell_stats(k)[0], "sells": sell_stats(k)[1],
                      "pnl_pct": (eq / st["capital"] - 1) * 100 if st["capital"] else 0.0,
                      "cycles": st.get("cycles", 0), "mtime": mt})
     allocated = sum(x["capital"] for x in s["slots"])
