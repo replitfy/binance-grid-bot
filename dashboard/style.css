@@ -136,10 +136,10 @@ tbody tr{cursor:default}#tab-wallet tbody tr{cursor:pointer}#tab-wallet tbody tr
 table.fit{font-size:12px;table-layout:auto}
 table.fit th,table.fit td{padding:5px 6px;white-space:normal;line-height:1.3}
 table.fit th:first-child,table.fit td:first-child{text-align:left}
-/* card de resultado em destaque: a % ganha é o número principal */
-.card.hero{border:2px solid var(--blue);background:linear-gradient(180deg,#1b2a3d,var(--panel))}
-.card.hero .val{font-size:44px;font-weight:800;line-height:1.1;margin:6px 0 4px}
-.card.hero .sub{font-size:15px;color:var(--text)}
-@media(max-width:600px){.card.hero .val{font-size:34px}}
-.card.hero .speed{margin-top:6px;font-size:17px;font-weight:700;padding:6px 10px;border-radius:8px;background:#0f1318;display:inline-block}
-.card.hero .speed.pos{color:var(--green)}.card.hero .speed.neg{color:var(--red)}.card.hero .speed.muted{font-size:13px;font-weight:400;color:var(--muted)}
+/* card de resultado: destaque discreto, a % ganha é o número principal */
+.card.hero{border:1px solid var(--line);box-shadow:inset 0 2px 0 var(--blue)}
+.card.hero .val{font-size:34px;font-weight:600;line-height:1.1;margin:4px 0 2px;letter-spacing:-.3px}
+.card.hero .sub{font-size:12px;color:var(--muted)}
+.card.hero .speed{margin-top:6px;font-size:12px;font-weight:500;padding:0;background:none;display:block;white-space:nowrap}
+.card.hero .speed.pos{color:var(--green)}.card.hero .speed.neg{color:var(--red)}.card.hero .speed.muted{color:var(--muted);font-weight:400}
+@media(max-width:600px){.card.hero .val{font-size:28px}}
