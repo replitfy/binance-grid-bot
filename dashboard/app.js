@@ -328,22 +328,29 @@ function renderGauge(d, ds) {
   info.textContent = `${d.n} intervalos de ${d.step_pct.toFixed(2)}% · ~${usd(d.per)} por ordem · ${d.orders.length} ordens abertas (${nb} de compra, ${d.orders.length - nb} de venda)`;
 }
 
-// velocidade de ganho = resultado ÷ minutos desde o início de cada moeda; no total, soma as velocidades das moedas
-function renderSpeed(s) {
-  const e = $("c-speed");
-  const list = s.details || (s.detail ? [s.detail] : []);
-  let rate = 0, mins = 0, n = 0;
+// velocidade = valor ÷ minutos desde o início de cada moeda; no total, soma as velocidades das moedas
+function speedFor(list, field) {
+  let rate = 0, n = 0;
   for (const d of list) {
     if (!d.started) continue;
     const m = (Date.now() / 1000 - d.started) / 60;
     if (m < 1) continue;                  // menos de 1 minuto: ainda não dá para medir
-    rate += d.pnl / m; mins = Math.max(mins, m); n++;
+    rate += (d[field] || 0) / m; n++;
   }
-  if (!n) { e.textContent = "Velocidade: aguardando 1 min de operação"; e.className = "speed muted"; return; }
+  return n ? rate : null;
+}
+function paintSpeed(id, rate, label, hint) {
+  const e = $(id);
+  if (rate === null) { e.textContent = `${label}: aguardando 1 min de operação`; e.className = "speed muted"; e.title = ""; return; }
   const pos = rate >= 0;
-  e.textContent = `Velocidade: ${pos ? "+" : "-"}${usd(Math.abs(rate), 3)}/min`;
+  e.textContent = `${label}: ${pos ? "+" : "-"}${usd(Math.abs(rate), 3)}/min`;
   e.className = "speed " + (pos ? "pos" : "neg");
-  e.title = `≈ ${pos ? "+" : "-"}${usd(Math.abs(rate) * 60)} por hora (com base no ganho desde o início de cada moeda)`;
+  e.title = `≈ ${pos ? "+" : "-"}${usd(Math.abs(rate) * 60)} por hora ${hint}`;
+}
+function renderSpeed(s) {
+  const list = s.details || (s.detail ? [s.detail] : []);
+  paintSpeed("c-speed", speedFor(list, "pnl"), "Velocidade", "(resultado total desde o início de cada moeda)");
+  paintSpeed("c-speed-grid", speedFor(list, "grid_profit"), "Velocidade do grid", "(só lucro dos ciclos, já com taxas descontadas)");
 }
 
 // card de resultado: a % ganha no período é o número principal; o valor em dólares fica embaixo
