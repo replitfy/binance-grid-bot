@@ -113,3 +113,11 @@ tbody tr{cursor:default}#tab-wallet tbody tr{cursor:pointer}#tab-wallet tbody tr
 .gblock{margin-bottom:16px}.gblock:last-child{margin-bottom:0}
 .gblock h3{margin:0 0 2px;font-size:13px;color:var(--text)}
 .gblock .gauge{margin:6px 0 2px}
+
+/* logo J.A.R.V.I.S. (texto estilizado em HTML/CSS) */
+.jarvis-logo{display:flex;flex-direction:column;align-items:flex-start;line-height:1}
+.jarvis-logo .jw{font-family:"Segoe UI",system-ui,sans-serif;font-weight:800;font-size:24px;letter-spacing:.14em;color:#3fd0ff;
+  text-shadow:0 0 12px rgba(63,208,255,.55),0 0 2px rgba(63,208,255,.9)}
+.jarvis-logo .js{margin-top:4px;font-size:10px;letter-spacing:.22em;color:#9fb3c8;font-weight:600}
+.login-box .jarvis-logo{align-self:center;align-items:center}
+.sub-title{font-size:13px;margin-left:4px;padding-left:12px;border-left:1px solid var(--line)}
