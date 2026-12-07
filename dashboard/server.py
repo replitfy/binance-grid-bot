@@ -254,6 +254,7 @@ def build_detail(key, st, cfg):
     return {
         "key": key, "mode": st.get("mode"), "symbol": sym, "price": price, "price_live": live,
         "capital": st["capital"], "equity": equity, "pnl": equity - st["capital"],
+        "started": st.get("created"),
         "pnl_pct": (equity / cap - 1) * 100, "usdt": st["usdt"], "base": st["base"],
         "base_value": st["base"] * price, "cycles": st["cycles"], "grid_profit": st["grid_profit"],
         "fees": st["fees"], "grids_built": st["grids_built"], "stoplosses": st["stoplosses"],

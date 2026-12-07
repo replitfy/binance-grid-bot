@@ -141,3 +141,5 @@ table.fit th:first-child,table.fit td:first-child{text-align:left}
 .card.hero .val{font-size:44px;font-weight:800;line-height:1.1;margin:6px 0 4px}
 .card.hero .sub{font-size:15px;color:var(--text)}
 @media(max-width:600px){.card.hero .val{font-size:34px}}
+.card.hero .speed{margin-top:8px;font-size:17px;font-weight:700;padding:6px 10px;border-radius:8px;background:#0f1318;display:inline-block}
+.card.hero .speed.pos{color:var(--green)}.card.hero .speed.neg{color:var(--red)}.card.hero .speed.muted{font-size:13px;font-weight:400;color:var(--muted)}
