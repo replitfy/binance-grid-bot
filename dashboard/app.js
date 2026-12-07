@@ -102,6 +102,7 @@ async function refresh() {
     $("chart-empty").classList.remove("hidden");
     $("chart").classList.add("hidden");
   }
+  renderCandles(s);
   renderTab();
   $("updated").textContent = "atualizado " + new Date().toLocaleTimeString("pt-BR", { timeZone: TZ });
 }
@@ -327,6 +328,163 @@ function renderGauge(d, ds) {
   const nb = d.orders.filter((o) => o.side === "buy").length;
   info.textContent = `${d.n} intervalos de ${d.step_pct.toFixed(2)}% · ~${usd(d.per)} por ordem · ${d.orders.length} ordens abertas (${nb} de compra, ${d.orders.length - nb} de venda)`;
 }
+
+// ---------------------------------------------------------------- velas (candlestick)
+let candleSym = "", candleData = null, candleFetchAt = 0, candleKey = "", candleCtx = null, candleHover = -1;
+const CD_INT_MIN = { "1m": 1, "5m": 5, "15m": 15, "1h": 60 };
+
+function candleSymbols(s) {
+  if (s.details) return s.details.map((d) => d.symbol);
+  if (s.detail) return [s.detail.symbol];
+  return [];
+}
+function candleDetail(s) {
+  const all = s.details || (s.detail ? [s.detail] : []);
+  return all.find((d) => d.symbol === candleSym) || null;
+}
+async function renderCandles(s) {
+  const panel = $("candle-panel");
+  const syms = candleSymbols(s);
+  panel.classList.toggle("hidden", syms.length === 0);
+  if (!syms.length) return;
+  const sel = $("cd-coin");
+  const sig = syms.join("|");
+  if (sel.dataset.sig !== sig) {
+    sel.replaceChildren(...syms.map((x) => el("option", { value: x, text: x })));
+    sel.dataset.sig = sig;
+  }
+  // moeda única selecionada no topo manda; em "todas", vale a escolha local
+  if (!s.details || !syms.includes(candleSym)) candleSym = s.details ? (syms.includes(candleSym) ? candleSym : syms[0]) : syms[0];
+  sel.value = candleSym;
+  sel.disabled = !s.details;
+  const itv = $("cd-int").value;
+  const key = candleSym + ":" + itv;
+  if (key !== candleKey || Date.now() - candleFetchAt > 30000) {
+    candleFetchAt = Date.now();
+    try {
+      const r = await api("/api/candles?symbol=" + encodeURIComponent(candleSym) + "&interval=" + itv);
+      candleData = r.candles; candleKey = key;
+    } catch (e) {
+      if (e.message === "auth") return;
+      $("cd-info").textContent = "não foi possível carregar as velas agora";
+      if (key !== candleKey) { candleData = null; }
+    }
+  }
+  drawCandles(s);
+}
+function drawCandles(s) {
+  const cv = $("candles");
+  const cs = candleData;
+  if (!cs || !cs.length) { cv.classList.add("hidden"); return; }
+  cv.classList.remove("hidden");
+  const d = candleDetail(s);
+  const itv = $("cd-int").value;
+  const hours = (cs.length * CD_INT_MIN[itv]) / 60;
+  $("cd-symbol").textContent = candleSym + " · preços em USDT";
+  $("cd-info").textContent = `${cs.length} velas de ${itv === "1h" ? "1 hora" : CD_INT_MIN[itv] + " min"} (≈ ${hours >= 23.5 ? "24" : hours.toFixed(1).replace(".", ",")} h)` +
+    (hours < 23.5 ? " — limite de 1000 velas da corretora" : "");
+  const dpr = window.devicePixelRatio || 1;
+  const W = cv.clientWidth, H = 320, L = 62, R = 10, T = 10, B = 24, VH = 54;
+  cv.width = W * dpr; cv.height = H * dpr;
+  const c = cv.getContext("2d");
+  c.scale(dpr, dpr);
+  c.clearRect(0, 0, W, H);
+  // linhas de referência do grid (só as que estão perto da janela, para não achatar as velas)
+  const lines = [];
+  if (d && d.grid_active) {
+    lines.push({ v: d.lo, col: "#4da3ff", dash: [2, 3] }, { v: d.hi, col: "#4da3ff", dash: [2, 3] }, { v: d.stop_price, col: "#ff5c5c", dash: [6, 4] });
+    for (const o of d.orders) lines.push({ v: o.price, col: o.side === "buy" ? "#2ecc71" : "#ff9f43", dash: [] , thin: true });
+  }
+  const wr = s.wallet && s.wallet.rows.find((r) => r.symbol === candleSym && r.counted);
+  if (wr && wr.avg_buy) lines.push({ v: wr.avg_buy, col: "#f1c40f", dash: [8, 3] });
+  let pmin = Math.min(...cs.map((x) => x.l)), pmax = Math.max(...cs.map((x) => x.h));
+  const span0 = pmax - pmin || pmax * 0.01;
+  // inclui linhas até 15% da amplitude fora da janela
+  const near = lines.filter((l) => l.v > pmin - span0 * 0.6 && l.v < pmax + span0 * 0.6);
+  for (const l of near) { pmin = Math.min(pmin, l.v); pmax = Math.max(pmax, l.v); }
+  const padp = (pmax - pmin) * 0.05 || pmax * 0.001; pmin -= padp; pmax += padp;
+  const plotB = H - B - VH - 6;
+  const X = (i) => L + ((i + 0.5) / cs.length) * (W - L - R);
+  const Y = (v) => T + (1 - (v - pmin) / (pmax - pmin)) * (plotB - T);
+  const bw = Math.max(1, Math.min(14, ((W - L - R) / cs.length) * 0.7));
+  c.font = "11px system-ui"; c.lineWidth = 1;
+  // grade de preço
+  c.strokeStyle = "#263040"; c.fillStyle = "#8a96a8";
+  for (let i = 0; i <= 5; i++) {
+    const v = pmin + ((pmax - pmin) * i) / 5, y = Y(v);
+    c.beginPath(); c.moveTo(L, y); c.lineTo(W - R, y); c.stroke();
+    c.fillText(px(v), 4, y + 4);
+  }
+  // faixa do grid
+  if (d && d.grid_active) {
+    const y1 = Math.max(T, Y(d.hi)), y2 = Math.min(plotB, Y(d.lo));
+    if (y2 > y1) { c.fillStyle = "rgba(77,163,255,0.06)"; c.fillRect(L, y1, W - L - R, y2 - y1); }
+  }
+  // eixo do tempo (horário de Brasília)
+  c.fillStyle = "#8a96a8";
+  const nT = Math.max(2, Math.floor((W - L - R) / 90));
+  for (let k = 0; k <= nT; k++) {
+    const i = Math.min(cs.length - 1, Math.round((k / nT) * (cs.length - 1)));
+    const lbl = new Date(cs[i].t).toLocaleTimeString("pt-BR", { timeZone: TZ, hour: "2-digit", minute: "2-digit" });
+    const x = X(i), tw = c.measureText(lbl).width;
+    c.fillText(lbl, Math.max(L, Math.min(W - R - tw, x - tw / 2)), H - 6);
+  }
+  // linhas de referência
+  for (const l of near) {
+    const y = Y(l.v);
+    if (y < T || y > plotB) continue;
+    c.strokeStyle = l.col; c.globalAlpha = l.thin ? 0.55 : 0.9; c.setLineDash(l.dash);
+    c.beginPath(); c.moveTo(L, y); c.lineTo(W - R, y); c.stroke();
+  }
+  c.setLineDash([]); c.globalAlpha = 1;
+  // velas
+  const vmax = Math.max(...cs.map((x) => x.v)) || 1;
+  cs.forEach((k, i) => {
+    const x = X(i), up = k.c >= k.o, col = up ? "#2ecc71" : "#ff5c5c";
+    c.strokeStyle = col; c.fillStyle = col;
+    c.beginPath(); c.moveTo(x, Y(k.h)); c.lineTo(x, Y(k.l)); c.stroke();
+    const yo = Y(k.o), yc = Y(k.c);
+    c.fillRect(x - bw / 2, Math.min(yo, yc), bw, Math.max(1, Math.abs(yo - yc)));
+    c.globalAlpha = 0.35;
+    const vh = (k.v / vmax) * VH;
+    c.fillRect(x - bw / 2, H - B - vh, bw, vh);
+    c.globalAlpha = 1;
+  });
+  c.fillStyle = "#8a96a8"; c.fillText("volume", L + 2, H - B - VH + 10);
+  candleCtx = { cs, X, Y, L, R, T, plotB, W, H, B, pmin, pmax, snap: c.getImageData(0, 0, cv.width, cv.height), dpr };
+  if (candleHover >= 0) drawCrosshair(candleHover);
+}
+function drawCrosshair(i) {
+  const g = candleCtx; if (!g) return;
+  const cv = $("candles"), c = cv.getContext("2d");
+  c.setTransform(1, 0, 0, 1, 0, 0);
+  c.putImageData(g.snap, 0, 0);
+  c.scale(g.dpr, g.dpr);
+  const k = g.cs[i], x = g.X(i);
+  c.strokeStyle = "#8a96a8"; c.setLineDash([3, 3]);
+  c.beginPath(); c.moveTo(x, g.T); c.lineTo(x, g.H - g.B); c.stroke(); c.setLineDash([]);
+  const when_ = new Date(k.t).toLocaleString("pt-BR", { timeZone: TZ, day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
+  const chg = ((k.c / k.o - 1) * 100);
+  $("cd-hover").textContent = `${when_} · abertura ${px(k.o)} · máxima ${px(k.h)} · mínima ${px(k.l)} · fechamento ${px(k.c)} (${chg >= 0 ? "+" : ""}${chg.toFixed(2)}%) · volume ${Math.round(k.v).toLocaleString("pt-BR")}`;
+}
+(function candleEvents() {
+  const cv = $("candles");
+  cv.addEventListener("mousemove", (e) => {
+    const g = candleCtx; if (!g) return;
+    const r = cv.getBoundingClientRect();
+    const x = e.clientX - r.left;
+    const i = Math.round(((x - g.L) / (g.W - g.L - g.R)) * g.cs.length - 0.5);
+    if (i < 0 || i >= g.cs.length) return;
+    candleHover = i; drawCrosshair(i);
+  });
+  cv.addEventListener("mouseleave", () => {
+    candleHover = -1;
+    if (lastStatus) drawCandles(lastStatus);
+    $("cd-hover").textContent = "Passe o mouse sobre o gráfico para ver abertura, máxima, mínima e fechamento.";
+  });
+  $("cd-coin").addEventListener("change", (e) => { candleSym = e.target.value; candleKey = ""; if (lastStatus) renderCandles(lastStatus); });
+  $("cd-int").addEventListener("change", () => { candleKey = ""; if (lastStatus) renderCandles(lastStatus); });
+})();
 
 // ---------------------------------------------------------------- gráfico
 async function drawChart(url, capital) {
@@ -961,6 +1119,7 @@ const INFO = {
   "c-dd": "Quanto o patrimônio caiu abaixo do capital inicial. Se chegar ao limite de parada, o robô vende tudo e para sozinho.",
   "c-pos": "Quantidade da moeda que o robô tem em carteira agora, com o valor aproximado e quanto sobra em dólares livres.",
   "gauge": "Mostra onde o preço está dentro da faixa do grid. Verde: zona de compra (abaixo do preço). Laranja: zona de venda (acima). Traços: ordens abertas. Linha vermelha: stop-loss, onde o robô vende tudo. Marca amarela: preço agora.",
+  "candles": "Gráfico de velas do preço da moeda nas últimas 24 h (dados públicos da Binance). Cada vela é um intervalo (1, 5, 15 min ou 1 h): corpo = abertura→fechamento (verde sobe, vermelho cai), pavio = máxima e mínima. As linhas mostram a faixa do grid, o stop-loss, suas ordens abertas e o preço médio de compra. Barras embaixo: volume.",
   "chart": "Evolução do patrimônio. A linha tracejada é o capital inicial: acima dela, ganho; abaixo, perda. Verde = acima do inicial, vermelho = abaixo. Sem moeda selecionada, mostra a carteira inteira.",
 };
 
@@ -987,4 +1146,5 @@ function infoIcon(text) {
   }
   $("gauge").closest("section").querySelector("h2").append(" ", infoIcon(INFO.gauge));
   $("chart").closest("section").querySelector("h2").append(" ", infoIcon(INFO.chart));
+  $("candles").closest("section").querySelector("h2").append(" ", infoIcon(INFO.candles));
 })();

@@ -121,3 +121,11 @@ tbody tr{cursor:default}#tab-wallet tbody tr{cursor:pointer}#tab-wallet tbody tr
 .jarvis-logo .js{margin-top:4px;font-size:10px;letter-spacing:.22em;color:#9fb3c8;font-weight:600}
 .login-box .jarvis-logo{align-self:center;align-items:center}
 .sub-title{font-size:13px;margin-left:4px;padding-left:12px;border-left:1px solid var(--line)}
+
+.cd-bar{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;margin-bottom:8px;font-size:13px}
+.cd-bar select{background:var(--bg);color:var(--text);border:1px solid var(--line);border-radius:6px;padding:4px 6px}
+.cd-hover{font-size:12px;margin-top:6px;min-height:16px;font-variant-numeric:tabular-nums}
+#candles{cursor:crosshair}
+.chart-legend .sw-buy{background:var(--green)}.chart-legend .sw-sell{background:var(--orange)}
+.chart-legend .sw-stop{background:var(--red)}.chart-legend .sw-band{background:var(--blue)}
+.chart-legend .sw-avg{background:var(--yellow)}

@@ -78,6 +78,29 @@
     <div id="chart-empty" class="muted hidden">Ainda sem dados. O gráfico começa quando o robô monta o primeiro grid.</div>
   </section>
 
+  <section class="panel hidden" id="candle-panel">
+    <h2>Velas (candlestick) · últimas 24 h <span id="cd-symbol" class="muted"></span></h2>
+    <div class="cd-bar">
+      <label>Moeda <select id="cd-coin"></select></label>
+      <label>Leitura <select id="cd-int">
+        <option value="1m">1 minuto</option>
+        <option value="5m" selected>5 minutos</option>
+        <option value="15m">15 minutos</option>
+        <option value="1h">1 hora</option>
+      </select></label>
+      <span id="cd-info" class="muted"></span>
+    </div>
+    <canvas id="candles" height="320"></canvas>
+    <div id="cd-hover" class="cd-hover muted">Passe o mouse sobre o gráfico para ver abertura, máxima, mínima e fechamento.</div>
+    <div class="chart-legend">
+      <span><i class="sw sw-buy"></i>ordem de compra</span>
+      <span><i class="sw sw-sell"></i>ordem de venda</span>
+      <span><i class="sw sw-stop"></i>stop-loss</span>
+      <span><i class="sw sw-band"></i>faixa do grid</span>
+      <span><i class="sw sw-avg"></i>preço médio de compra</span>
+    </div>
+  </section>
+
   <section class="panel">
     <nav class="tabs">
       <button data-tab="wallet" class="active">Carteira</button>

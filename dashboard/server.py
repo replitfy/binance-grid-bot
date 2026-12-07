@@ -201,6 +201,26 @@ def get_fx():
     return dict(_FX)          # devolve a última conhecida (ou None)
 
 
+_CANDLES = {}
+CANDLE_MIN = {"1m": 1, "5m": 5, "15m": 15, "1h": 60}
+
+
+def get_candles(symbol, interval):
+    """Velas das últimas ~24 h (1m: no máx. 1000 velas ≈ 16h40). Cache de 20 s."""
+    mins = CANDLE_MIN[interval]
+    ck = (symbol, interval)
+    hit = _CANDLES.get(ck)
+    if hit and time.time() - hit[0] < 20:
+        return hit[1]
+    limit = min(1000, 24 * 60 // mins)
+    rows = BinanceAPI(PUBLIC_DATA_URL, timeout=10).klines(symbol, interval, limit)
+    out = [{"t": r[0], "o": r[1], "h": r[2], "l": r[3], "c": r[4], "v": r[5]} for r in rows]
+    if len(_CANDLES) > 60:
+        _CANDLES.clear()
+    _CANDLES[ck] = (time.time(), out)
+    return out
+
+
 def get_all_trades(limit=300):
     """Operações de todas as moedas do modo atual, mais recentes primeiro."""
     mode = settings.load()["mode"]
@@ -834,6 +854,15 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, {"rows": get_all_trades()})
             if url.path == "/api/archived":
                 return self._send(200, {"rows": list_archived()})
+            if url.path == "/api/candles":
+                sym = (qs.get("symbol") or [""])[0]
+                itv = (qs.get("interval") or ["5m"])[0]
+                if not settings.SYMBOL_RE.match(sym) or itv not in CANDLE_MIN:
+                    return self._send(400, {"error": "parâmetros inválidos"})
+                try:
+                    return self._send(200, {"symbol": sym, "interval": itv, "candles": get_candles(sym, itv)})
+                except Exception as e:
+                    return self._send(502, {"error": "falha ao buscar velas: " + str(e)[:120]})
             if url.path == "/api/fx":
                 return self._send(200, get_fx())
             if url.path == "/api/report":
