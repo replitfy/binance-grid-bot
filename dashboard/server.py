@@ -372,6 +372,7 @@ def build_wallet(states):
             eq_t += eq
         rows.append({"key": k, "symbol": st["symbol"], "mode": st.get("mode"), "status": status, "counted": counted,
                      "capital": st["capital"], "equity": eq, "pnl": eq - st["capital"],
+                     "base_qty": st["base"], "base_value": st["base"] * price, "cash": st["usdt"],
                      "avg_buy": avg_buy_price(k, _bt.load_config()), "price": price,
                      "target": min((o["price"] for o in st.get("orders", {}).values() if o.get("side") == "sell"), default=None),
                      "wins": sell_stats(k)[0], "sells": sell_stats(k)[1],
