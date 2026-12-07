@@ -281,6 +281,28 @@ def owned_symbols(mode):
     return set(d.get("symbols", []))
 
 
+def avg_buy_price(key, cfg):
+    """Preço médio de compra da posição atual (custo médio, a partir do histórico de operações).
+    Aproximado: não considera a ordem exata de cada lote; o robô não guarda esse valor diretamente."""
+    fee = 0.0 if cfg.get("fee_paid_in_bnb") else cfg["fee_rate"]
+    cost, held = 0.0, 0.0
+    try:
+        with open(os.path.join(ESTADO, key + "_trades.csv"), encoding="utf-8", newline="") as f:
+            for r in csv.DictReader(f):
+                qty, usdt = float(r["qtd"]), float(r["usdt"])
+                if r["lado"] == "BUY":
+                    cost += usdt
+                    held += qty * (1 - fee)            # na compra a taxa sai da moeda comprada
+                elif held > 0:
+                    avg = cost / held
+                    sold = min(qty, held)
+                    cost -= avg * sold
+                    held -= sold
+    except (OSError, ValueError, KeyError):
+        return None
+    return cost / held if held > 1e-12 else None
+
+
 def build_wallet(states):
     """Visão consolidada: todos os estados conhecidos, com situação e totais só do que está valendo agora."""
     s = settings.load()
@@ -310,6 +332,7 @@ def build_wallet(states):
             eq_t += eq
         rows.append({"key": k, "symbol": st["symbol"], "mode": st.get("mode"), "status": status, "counted": counted,
                      "capital": st["capital"], "equity": eq, "pnl": eq - st["capital"],
+                     "avg_buy": avg_buy_price(k, _bt.load_config()), "price": price,
                      "pnl_pct": (eq / st["capital"] - 1) * 100 if st["capital"] else 0.0,
                      "cycles": st.get("cycles", 0), "mtime": mt})
     allocated = sum(x["capital"] for x in s["slots"])
