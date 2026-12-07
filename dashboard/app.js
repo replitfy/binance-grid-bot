@@ -347,8 +347,19 @@ function paintSpeed(id, rate, label, hint) {
   e.className = "speed " + (pos ? "pos" : "neg");
   e.title = `≈ ${pos ? "+" : "-"}${usd(Math.abs(rate) * 60)} por hora ${hint}`;
 }
+// período desde o início da operação mais antiga, no formato dias:horas:minutos
+function renderPeriod(list) {
+  const starts = list.map((d) => d.started).filter((x) => x);
+  const e = $("c-period");
+  if (!starts.length) { e.textContent = "Período: –"; return; }
+  const mins = Math.max(0, Math.floor((Date.now() / 1000 - Math.min(...starts)) / 60));
+  const d = Math.floor(mins / 1440), h = Math.floor((mins % 1440) / 60), m = mins % 60;
+  const p2 = (n) => String(n).padStart(2, "0");
+  e.textContent = `Período: ${d}:${p2(h)}:${p2(m)}`;
+}
 function renderSpeed(s) {
   const list = s.details || (s.detail ? [s.detail] : []);
+  renderPeriod(list);
   paintSpeed("c-speed", speedFor(list, "pnl"), "Velocidade", "(resultado total desde o início de cada moeda)");
   paintSpeed("c-speed-grid", speedFor(list, "grid_profit"), "Velocidade do grid", "(só lucro dos ciclos, já com taxas descontadas)");
 }
