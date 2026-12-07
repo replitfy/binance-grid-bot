@@ -270,11 +270,23 @@ def get_portfolio_points():
     return [{"t": r["quando"], "equity": float(r["patrimonio"])} for r in rows]
 
 
+def owned_symbols(mode):
+    """Moedas que os slots estão operando agora, segundo o robô (None se o robô não está publicando)."""
+    try:
+        d = read_json(os.path.join(ESTADO, "slots.json"))
+    except (OSError, ValueError):
+        return None
+    if d.get("mode") != mode or time.time() - d.get("ts", 0) > 300:
+        return None
+    return set(d.get("symbols", []))
+
+
 def build_wallet(states):
     """Visão consolidada: todos os estados conhecidos, com situação e totais só do que está valendo agora."""
     s = settings.load()
     mode = s["mode"]
     now = time.time()
+    owned = owned_symbols(mode)
     rows, cap_t, eq_t = [], 0.0, 0.0
     for k, st, mt in states:
         price = st.get("last_price") or 0.0
@@ -284,6 +296,8 @@ def build_wallet(states):
             status = "outro modo (antigo)"
         elif st["stopped"]:
             status = "parado"
+        elif owned is not None and st["symbol"] not in owned:
+            status = "fora dos slots"        # estado de uma moeda que não está mais em nenhum slot
         elif not fresh:
             status = "antigo (sem atualização)"
         elif st["grid_active"]:
@@ -351,6 +365,9 @@ def do_archive(body):
     action = body.get("action")
     if action in ("archive", "archive_old"):
         rows = build_wallet(list_states())["rows"]
+        owned = owned_symbols(settings.load()["mode"]) or set()
+        if action == "archive" and any(r["symbol"] in owned and r["key"] == body.get("key") for r in rows):
+            return False, "Esta moeda está em um slot agora. Faça a Parada segura antes de arquivar."
         if action == "archive":
             key = str(body.get("key", ""))
             row = next((r for r in rows if r["key"] == key), None)
@@ -360,7 +377,7 @@ def do_archive(body):
                 return False, "Esta moeda está valendo agora (operando ou em caixa). Faça a Parada segura antes de arquivar."
             archive_key(key)
             return True, f"{row['symbol']} arquivada."
-        old = [r["key"] for r in rows if not r["counted"]]
+        old = [r["key"] for r in rows if not r["counted"] and r["symbol"] not in owned]
         for k in old:
             archive_key(k)
         return True, f"{len(old)} execução(ões) antiga(s) arquivada(s)." if old else "Nada para arquivar."

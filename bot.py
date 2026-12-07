@@ -778,6 +778,18 @@ def selector_summary(info):
     return txt
 
 
+def write_slots(mode, symbols):
+    """Publica quais moedas os slots estão operando agora. O painel usa isso para não contar estados antigos."""
+    try:
+        os.makedirs(os.path.join(HERE, "estado"), exist_ok=True)
+        tmp = os.path.join(HERE, "estado", "slots.json.tmp")
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump({"mode": mode, "ts": time.time(), "symbols": sorted(symbols)}, f)
+        os.replace(tmp, os.path.join(HERE, "estado", "slots.json"))
+    except OSError:
+        pass
+
+
 def run_from_settings():
     """Roda todas as moedas de bot_settings.json em um único processo."""
     cfg = load_config()
@@ -941,6 +953,7 @@ def run_from_settings():
                     b.save()
                     r["bot"], r["fixed"], r["next_try"] = None, False, 0.0
                     r["slot"] = dict(r["slot"], symbol="auto")
+            write_slots(mode, [r["bot"].symbol for r in runners if r["bot"] is not None and not r["dead"]])
             if now - last_snap >= max(cfg["report_every_minutes"], 1) * 60:
                 snapshot()
                 last_snap = now
