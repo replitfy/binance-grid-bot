@@ -90,6 +90,15 @@
       </select></label>
       <span id="cd-info" class="muted"></span>
     </div>
+    <div class="cd-bar" id="cd-zoom">
+      <span class="muted">Zoom:</span>
+      <button class="btn" data-h="12">12 h</button><button class="btn" data-h="6">6 h</button>
+      <button class="btn" data-h="3">3 h</button><button class="btn" data-h="1">1 h</button>
+      <label>De <input type="time" id="cd-from"></label><label>até <input type="time" id="cd-to"></label>
+      <button class="btn" id="cd-apply">Aplicar</button>
+      <button class="btn hidden" id="cd-reset">Ver 24 h</button>
+      <span class="muted">ou role o mouse no gráfico · arraste para mover</span>
+    </div>
     <canvas id="candles" height="320"></canvas>
     <div id="cd-hover" class="cd-hover muted">Passe o mouse sobre o gráfico para ver abertura, máxima, mínima e fechamento.</div>
     <div class="chart-legend">

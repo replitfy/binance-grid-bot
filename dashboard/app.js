@@ -330,6 +330,7 @@ function renderGauge(d, ds) {
 }
 
 // ---------------------------------------------------------------- velas (candlestick)
+let candleView = null, candleDrag = null;
 let candleSym = "", candleData = null, candleFetchAt = 0, candleKey = "", candleCtx = null, candleHover = -1;
 const CD_INT_MIN = { "1m": 1, "5m": 5, "15m": 15, "1h": 60 };
 
@@ -374,14 +375,22 @@ async function renderCandles(s) {
 }
 function drawCandles(s) {
   const cv = $("candles");
-  const cs = candleData;
-  if (!cs || !cs.length) { cv.classList.add("hidden"); return; }
+  const all = candleData;
+  if (!all || !all.length) { cv.classList.add("hidden"); return; }
+  const step = all.length > 1 ? all[1].t - all[0].t : 60000;
+  const tEnd = all[all.length - 1].t + step;
+  let cs = all;
+  if (candleView) {
+    cs = all.filter((x) => x.t >= candleView.t0 && x.t < candleView.t1);
+    if (cs.length < 5) { candleView = null; cs = all; }
+  }
+  $("cd-reset").classList.toggle("hidden", !candleView);
   cv.classList.remove("hidden");
   const d = candleDetail(s);
   const itv = $("cd-int").value;
-  const hours = (cs.length * CD_INT_MIN[itv]) / 60;
+  const hours = (all.length * CD_INT_MIN[itv]) / 60;
   $("cd-symbol").textContent = candleSym + " · preços em USDT";
-  $("cd-info").textContent = `${cs.length} velas de ${itv === "1h" ? "1 hora" : CD_INT_MIN[itv] + " min"} (≈ ${hours >= 23.5 ? "24" : hours.toFixed(1).replace(".", ",")} h)` +
+  $("cd-info").textContent = (candleView ? `zoom: ${cs.length} de ${all.length} velas · ` : "") + `${all.length} velas de ${itv === "1h" ? "1 hora" : CD_INT_MIN[itv] + " min"} (≈ ${hours >= 23.5 ? "24" : hours.toFixed(1).replace(".", ",")} h)` +
     (hours < 23.5 ? " — limite de 1000 velas da corretora" : "");
   const dpr = window.devicePixelRatio || 1;
   const W = cv.clientWidth, H = 320, L = 62, R = 10, T = 10, B = 24, VH = 54;
@@ -451,7 +460,7 @@ function drawCandles(s) {
     c.globalAlpha = 1;
   });
   c.fillStyle = "#8a96a8"; c.fillText("volume", L + 2, H - B - VH + 10);
-  candleCtx = { cs, X, Y, L, R, T, plotB, W, H, B, pmin, pmax, snap: c.getImageData(0, 0, cv.width, cv.height), dpr };
+  candleCtx = { cs, all, step, tEnd, X, Y, L, R, T, plotB, W, H, B, pmin, pmax, snap: c.getImageData(0, 0, cv.width, cv.height), dpr };
   if (candleHover >= 0) drawCrosshair(candleHover);
 }
 function drawCrosshair(i) {
@@ -477,13 +486,72 @@ function drawCrosshair(i) {
     if (i < 0 || i >= g.cs.length) return;
     candleHover = i; drawCrosshair(i);
   });
+  const setView = (t0, t1) => {
+    if (!candleCtx) return;
+    const all = candleCtx.all, tMin = all[0].t, tMax = candleCtx.tEnd, minSpan = candleCtx.step * 6;
+    let span = Math.max(minSpan, t1 - t0);
+    if (span >= tMax - tMin) { candleView = null; }
+    else {
+      t0 = Math.max(tMin, Math.min(t0, tMax - span));
+      candleView = { t0, t1: t0 + span };
+    }
+    if (lastStatus) drawCandles(lastStatus);
+  };
+  const curSpan = () => (candleView ? candleView.t1 - candleView.t0 : candleCtx.tEnd - candleCtx.all[0].t);
+  const curT0 = () => (candleView ? candleView.t0 : candleCtx.all[0].t);
+  cv.addEventListener("wheel", (e) => {
+    const g = candleCtx; if (!g) return;
+    e.preventDefault();
+    const r = cv.getBoundingClientRect();
+    const f = Math.max(0, Math.min(1, (e.clientX - r.left - g.L) / (g.W - g.L - g.R)));
+    const span = curSpan(), t0 = curT0();
+    const ns = span * (e.deltaY < 0 ? 0.8 : 1.25);
+    const anchor = t0 + f * span;
+    setView(anchor - f * ns, anchor - f * ns + ns);
+  }, { passive: false });
+  cv.addEventListener("mousedown", (e) => { if (candleCtx && candleView) candleDrag = { x: e.clientX, t0: candleView.t0 }; });
+  window.addEventListener("mouseup", () => { candleDrag = null; });
+  window.addEventListener("mousemove", (e) => {
+    if (!candleDrag || !candleCtx) return;
+    const g = candleCtx, span = curSpan();
+    const dt = -((e.clientX - candleDrag.x) / (g.W - g.L - g.R)) * span;
+    setView(candleDrag.t0 + dt, candleDrag.t0 + dt + span);
+  });
+  cv.addEventListener("dblclick", () => { candleView = null; if (lastStatus) drawCandles(lastStatus); });
+  $("cd-reset").addEventListener("click", () => { candleView = null; if (lastStatus) drawCandles(lastStatus); });
+  for (const b of document.querySelectorAll("#cd-zoom button[data-h]")) {
+    b.addEventListener("click", () => {
+      if (!candleCtx) return;
+      const h = Number(b.dataset.h), end = candleCtx.tEnd;
+      setView(end - h * 3600000, end);
+    });
+  }
+  const hh = $("cd-from"), ht = $("cd-to");
+  $("cd-apply").addEventListener("click", () => {
+    if (!candleCtx) return;
+    // horas "HH:MM" de Brasília dentro das últimas 24 h
+    const pick = (v) => {
+      if (!v) return null;
+      const [h, m] = v.split(":").map(Number);
+      let best = null;
+      for (const x of candleCtx.all) {
+        const parts = new Date(x.t).toLocaleTimeString("pt-BR", { timeZone: TZ, hour: "2-digit", minute: "2-digit", hour12: false }).split(":").map(Number);
+        if (parts[0] === h && parts[1] <= m && m < parts[1] + Math.max(1, candleCtx.step / 60000)) best = x.t;
+        else if (parts[0] === h && parts[1] === m) best = x.t;
+      }
+      return best;
+    };
+    const a = pick(hh.value), b = pick(ht.value);
+    if (a == null || b == null) { toast("Horário fora da janela carregada (últimas 24 h).", "bad"); return; }
+    setView(Math.min(a, b), Math.max(a, b) + candleCtx.step);
+  });
   cv.addEventListener("mouseleave", () => {
     candleHover = -1;
     if (lastStatus) drawCandles(lastStatus);
     $("cd-hover").textContent = "Passe o mouse sobre o gráfico para ver abertura, máxima, mínima e fechamento.";
   });
-  $("cd-coin").addEventListener("change", (e) => { candleSym = e.target.value; candleKey = ""; if (lastStatus) renderCandles(lastStatus); });
-  $("cd-int").addEventListener("change", () => { candleKey = ""; if (lastStatus) renderCandles(lastStatus); });
+  $("cd-coin").addEventListener("change", (e) => { candleSym = e.target.value; candleKey = ""; candleView = null; if (lastStatus) renderCandles(lastStatus); });
+  $("cd-int").addEventListener("change", () => { candleKey = ""; candleView = null; if (lastStatus) renderCandles(lastStatus); });
 })();
 
 // ---------------------------------------------------------------- gráfico
@@ -1119,7 +1187,7 @@ const INFO = {
   "c-dd": "Quanto o patrimônio caiu abaixo do capital inicial. Se chegar ao limite de parada, o robô vende tudo e para sozinho.",
   "c-pos": "Quantidade da moeda que o robô tem em carteira agora, com o valor aproximado e quanto sobra em dólares livres.",
   "gauge": "Mostra onde o preço está dentro da faixa do grid. Verde: zona de compra (abaixo do preço). Laranja: zona de venda (acima). Traços: ordens abertas. Linha vermelha: stop-loss, onde o robô vende tudo. Marca amarela: preço agora.",
-  "candles": "Gráfico de velas do preço da moeda nas últimas 24 h (dados públicos da Binance). Cada vela é um intervalo (1, 5, 15 min ou 1 h): corpo = abertura→fechamento (verde sobe, vermelho cai), pavio = máxima e mínima. As linhas mostram a faixa do grid, o stop-loss, suas ordens abertas e o preço médio de compra. Barras embaixo: volume.",
+  "candles": "Gráfico de velas do preço da moeda nas últimas 24 h (dados públicos da Binance). Cada vela é um intervalo (1, 5, 15 min ou 1 h): corpo = abertura→fechamento (verde sobe, vermelho cai), pavio = máxima e mínima. As linhas mostram a faixa do grid, o stop-loss, suas ordens abertas e o preço médio de compra. Barras embaixo: volume. Zoom: role o mouse sobre o gráfico, arraste para mover, duplo clique volta ao total; ou use os botões de horas e o campo De/Até (horário de Brasília).",
   "chart": "Evolução do patrimônio. A linha tracejada é o capital inicial: acima dela, ganho; abaixo, perda. Verde = acima do inicial, vermelho = abaixo. Sem moeda selecionada, mostra a carteira inteira.",
 };
 

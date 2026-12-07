@@ -129,3 +129,6 @@ tbody tr{cursor:default}#tab-wallet tbody tr{cursor:pointer}#tab-wallet tbody tr
 .chart-legend .sw-buy{background:var(--green)}.chart-legend .sw-sell{background:var(--orange)}
 .chart-legend .sw-stop{background:var(--red)}.chart-legend .sw-band{background:var(--blue)}
 .chart-legend .sw-avg{background:var(--yellow)}
+.cd-bar input[type=time]{background:var(--bg);color:var(--text);border:1px solid var(--line);border-radius:6px;padding:3px 6px}
+.cd-bar .btn{padding:3px 10px;font-size:12px}
+#candles.dragging{cursor:grabbing}
