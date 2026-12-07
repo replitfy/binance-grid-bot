@@ -32,6 +32,7 @@ function px(v) {
 }
 const TZ = "America/Sao_Paulo";   // horário de Brasília em todo o painel
 const when = (ts) => (ts ? new Date(ts * 1000).toLocaleString("pt-BR", { timeZone: TZ }) : "–");
+const shortWhen = (ts) => (ts ? new Date(ts * 1000).toLocaleString("pt-BR", { timeZone: TZ, day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }) : "–");
 function toast(msg, kind) {
   const t = el("div", { class: "t " + (kind || ""), text: msg });
   $("toast").append(t);
@@ -983,7 +984,7 @@ function renderWallet(box) {
   const free = w.total_configured - w.allocated;
   const rows = w.rows.slice().sort((a, b) => (b.counted - a.counted) || (b.mtime - a.mtime)).map((r) => {
     const t = el("tr", { class: r.counted ? "" : "stale" },
-      coinCell(r.symbol), el("td", { text: r.status }), el("td", { text: r.mode }),
+      coinCell(r.symbol), el("td", { text: r.status }),
       el("td", { text: usd(r.capital) }),
       el("td", { text: r.avg_buy ? px(r.avg_buy) : "–" }),
       el("td", { text: r.price ? px(r.price) : "–" }),
@@ -992,7 +993,7 @@ function renderWallet(box) {
       el("td", { text: r.sells ? `${r.wins} de ${r.sells}` : "–", title: r.sells ? `${r.wins} vendas com lucro de ${r.sells} vendas de grid executadas` : "ainda sem vendas" }),
       el("td", { text: usd(r.equity) }),
       el("td", { class: cls(r.pnl), text: `${sgn(r.pnl)} (${r.pnl_pct.toFixed(2)}%)` }), el("td", { text: String(r.cycles) }),
-      el("td", { text: when(r.mtime) }));
+      el("td", { text: shortWhen(r.mtime) }));
     t.addEventListener("click", () => { selectedKey = r.key; refresh(); window.scrollTo({ top: 0, behavior: "smooth" }); });
     t.append(el("td", {}, r.counted ? "" : el("button", { class: "btn small", text: "Arquivar", onclick: (e) => {
       e.stopPropagation(); archiveAct({ action: "archive", key: r.key }, `Arquivar ${r.symbol}? Os arquivos vão para estado/arquivo e podem ser restaurados.`); } })));
@@ -1009,12 +1010,13 @@ function renderWallet(box) {
         el("div", { class: "sub", text: `alocado ${usd(w.allocated)} · livre ${usd(free)}` }))),
     w.capital > w.total_configured + 0.5 ? el("div", { class: "warnbox", text: `Atenção: o capital em uso (${usd(w.capital)}) passa do configurado (${usd(w.total_configured)}). Isso acontece quando um estado antigo é retomado com capital maior que o alocado à moeda. Atualize o robô e reinicie: ele reduz cada moeda ao valor alocado.` }) : document.createDocumentFragment(),
     el("p", { class: "note", text: `Modo atual: ${w.mode}. Os totais somam as linhas "operando" e "em caixa" do modo atual, mais o caixa dos slots que ainda não acharam moeda. Linhas apagadas (antigo, outro modo, parado) são estados de execuções anteriores e NÃO entram na soma. Clique numa linha para ver os detalhes da moeda.` }),
-    el("div", { class: "scroll" }, el("table", {},
-      el("thead", {}, el("tr", {}, ...["Moeda", "Situação", "Modo", "Capital", "Preço médio de compra", "Preço atual", "Minha posição", "Preço alvo (1ª venda)", "Vendas com lucro", "Patrimônio", "Resultado", "Ciclos", "Última atualização", ""].map((h) => el("th", { text: h })))),
+    el("table", { class: "fit" },
+      el("thead", {}, el("tr", {}, ...["Moeda", "Situação", "Capital", "Preço médio de compra", "Preço atual", "Minha posição", "Preço alvo (1ª venda)", "Vendas com lucro", "Patrimônio", "Resultado", "Ciclos", "Atualizado", ""].map((h) => el("th", { text: h })))),
       el("tbody", {}, ...rows, w.idle_cash > 0 ? el("tr", {},
-        el("td", { text: `(${w.idle_slots} slot${w.idle_slots > 1 ? "s" : ""} sem moeda)` }), el("td", { text: "em caixa, aguardando moeda" }), el("td", { text: w.mode }),
-        el("td", { text: usd(w.idle_cash) }), el("td", { text: "–" }), el("td", { text: "–" }), el("td", { text: "–" }), el("td", { text: "–" }), el("td", { text: "–" }),
-        el("td", { text: usd(w.idle_cash) }), el("td", { text: "–" }), el("td", { text: "–" }), el("td", { text: "–" }), el("td", { text: "–" }), el("td", {})) : null))),
+        el("td", { text: `(${w.idle_slots} slot${w.idle_slots > 1 ? "s" : ""} sem moeda)` }), el("td", { text: "em caixa, aguardando moeda" }),
+        el("td", { text: usd(w.idle_cash) }), el("td", { text: "–" }), el("td", { text: "–" }), el("td", { text: "–" }),
+        el("td", { text: "–" }), el("td", { text: "–" }), el("td", { text: usd(w.idle_cash) }), el("td", { text: "–" }),
+        el("td", { text: "–" }), el("td", { text: "–" }), el("td", {})) : null)),
     el("div", { class: "inline mt" },
       el("button", { class: "btn", text: `Arquivar todas as antigas (${nOld})`, disabled: nOld === 0,
         onclick: () => archiveAct({ action: "archive_old" }, `Arquivar ${nOld} execução(ões) antiga(s)? Podem ser restauradas depois.`) }),
