@@ -1093,6 +1093,30 @@ async function renderScreener(box) {
   drawScreener(box);
 }
 
+// explicação de cada parâmetro (o (i) aparece ao lado do rótulo)
+const PARAM_HELP = {
+  grid_step_pct: "Distância alvo entre os níveis do grid, em %. O robô compra num nível e vende no nível de cima. Passo maior = mais lucro por venda e menos vendas. O número real de níveis é ajustado à faixa.",
+  min_levels: "Quantidade mínima de níveis do grid. Com poucos níveis, cada ordem fica maior.",
+  max_levels: "Quantidade máxima de níveis do grid. Com mais níveis, cada ordem fica menor (o capital do slot é dividido entre eles).",
+  min_range_pct: "Largura mínima da faixa do grid, em %. Se a faixa encontrada for mais estreita que isso, ela é alargada, centrada no preço atual.",
+  max_range_pct: "Largura máxima da faixa do grid, em %. Se a faixa encontrada for mais larga, ela é reduzida, centrada no preço atual.",
+  range_lookback_hours: "Quantas horas de histórico de preço o robô olha para definir o topo e a base da faixa.",
+  trend_filter: "Quando ligado, o robô não abre grid em moeda que está em queda (ver os dois campos de queda e média móvel abaixo).",
+  trend_ema_hours: "Período da média móvel (EMA) usada pelo filtro de tendência. Valor maior reage mais devagar; o preço precisa estar acima dela para o robô operar.",
+  max_drop_24h_pct: "Se a moeda caiu mais que isso nas últimas 24 h, o robô não abre grid nela.",
+  stop_loss_pct: "Se o preço cai essa porcentagem abaixo da faixa, o robô cancela as ordens, vende tudo e pausa a moeda.",
+  max_drawdown_pct: "Perda máxima do capital da moeda antes de o robô desligar sozinho. Ao atingir, ele vende a posição e para.",
+  pause_after_stop_hours: "Tempo de espera depois de um stop-loss antes de a moeda voltar a operar.",
+  out_of_range_hours: "Se o preço ficar acima da faixa por essas horas, o robô recentra a faixa em torno do preço atual.",
+  report_every_minutes: "A cada quantos minutos o robô escreve um resumo no Log.",
+  fee_paid_in_bnb: "Se ligado, as taxas são pagas em BNB com 25% de desconto. Precisa ter BNB na conta.",
+  news_mode: "Filtro de notícias com LLM. 0 = desligado; 1 = só registra a nota de risco no log; 2 = veta moedas com nota de risco alta.",
+  news_veto_risk: "Nota de risco de 0 a 10 a partir da qual a moeda é vetada (só vale com notícias em modo 2).",
+  max_wait_hours: "Quanto tempo uma moeda sem grid pode esperar o filtro de tendência liberar. Depois disso, o slot troca por outra moeda apta. 0 = nunca troca.",
+  selector_allow_dd: "Se nenhuma moeda limpa estiver disponível, aceita moedas que já bateram a perda máxima no backtest. Mais arriscado.",
+  loss_budget_pct: "Limite de perda por grid, em % do capital. O tamanho do grid é ajustado para que, se o preço descer pela faixa inteira, a perda não passe desse valor. 0 = desligado (tamanho normal).",
+};
+
 async function renderConfig(box) {
   const j = await api("/api/config").catch(() => null);
   if (!j) return;
@@ -1100,7 +1124,9 @@ async function renderConfig(box) {
   const inputs = {};
   const grid = el("div", { class: "form-grid" });
   for (const [k, m] of Object.entries(j.meta)) {
-    const f = el("div", { class: "field" }, el("label", { text: m.label, for: "cfg-" + k }));
+    const lbl = el("label", { text: m.label, for: "cfg-" + k });
+    if (PARAM_HELP[k]) lbl.append(" ", infoIcon(PARAM_HELP[k]));
+    const f = el("div", { class: "field" }, lbl);
     let inp;
     if (m.type === "bool") { inp = el("input", { type: "checkbox", id: "cfg-" + k }); inp.checked = !!j.values[k]; }
     else { inp = el("input", { type: "number", id: "cfg-" + k, min: m.min, max: m.max, step: m.type === "int" ? 1 : "any" }); inp.value = j.values[k]; }
