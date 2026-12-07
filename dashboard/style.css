@@ -136,3 +136,8 @@ tbody tr{cursor:default}#tab-wallet tbody tr{cursor:pointer}#tab-wallet tbody tr
 table.fit{font-size:12px;table-layout:auto}
 table.fit th,table.fit td{padding:5px 6px;white-space:normal;line-height:1.3}
 table.fit th:first-child,table.fit td:first-child{text-align:left}
+/* card de resultado em destaque: a % ganha é o número principal */
+.card.hero{border:2px solid var(--blue);background:linear-gradient(180deg,#1b2a3d,var(--panel))}
+.card.hero .val{font-size:44px;font-weight:800;line-height:1.1;margin:6px 0 4px}
+.card.hero .sub{font-size:15px;color:var(--text)}
+@media(max-width:600px){.card.hero .val{font-size:34px}}

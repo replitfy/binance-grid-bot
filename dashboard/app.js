@@ -202,8 +202,7 @@ function renderCardsAll(ds) {
   const dd = Math.max(0, (1 - eq / (cap || 1)) * 100);
   set("c-equity", usd(eq));
   $("c-equity-sub").textContent = `${ds.length} moedas · capital ${usd(cap)}`;
-  set("c-pnl", `${pnl >= 0 ? "+" : "-"}${usd(Math.abs(pnl))}`, pnl >= 0 ? "pos" : "neg");
-  $("c-pnl-sub").textContent = `${sgn((pnl / (cap || 1)) * 100)}%`;
+  setPnl(pnl, (pnl / (cap || 1)) * 100);
   const gp = sum("grid_profit"), fees = sum("fees");
   set("c-grid", usd(gp, 3), gp >= 0 ? "pos" : "neg");
   $("c-cycles").textContent = `${sum("cycles")} ciclos · ${sum("grids_built")} grids · ${sum("stoplosses")} stops`;
@@ -226,8 +225,7 @@ function renderCards(d, pf, ds) {
     set("c-equity", usd(pf.equity));
     $("c-equity-sub").textContent = pf.status;
     const pnl = pf.equity - pf.capital;
-    set("c-pnl", `${pnl >= 0 ? "+" : "-"}${usd(Math.abs(pnl))}`, pnl >= 0 ? "pos" : "neg");
-    $("c-pnl-sub").textContent = `${sgn((pnl / (pf.capital || 1)) * 100)}%`;
+    setPnl(pnl, (pnl / (pf.capital || 1)) * 100);
     for (const id of ["c-grid", "c-fees", "c-dd", "c-pos"]) set(id, "–");
     for (const id of ["c-cycles", "c-fees-sub", "c-dd-sub", "c-pos-sub"]) $(id).textContent = "";
     $("dd-bar").style.width = "0";
@@ -241,8 +239,7 @@ function renderCards(d, pf, ds) {
   }
   set("c-equity", usd(d.equity));
   $("c-equity-sub").textContent = `capital inicial ${usd(d.capital)}`;
-  set("c-pnl", `${d.pnl >= 0 ? "+" : "-"}${usd(Math.abs(d.pnl))}`, d.pnl >= 0 ? "pos" : "neg");
-  $("c-pnl-sub").textContent = `${sgn(d.pnl_pct)}%`;
+  setPnl(d.pnl, d.pnl_pct);
   set("c-grid", usd(d.grid_profit, 3), d.grid_profit >= 0 ? "pos" : "neg");
   $("c-cycles").textContent = `${d.cycles} ciclos · ${d.grids_built} grids · ${d.stoplosses} stops`;
   set("c-fees", usd(d.fees, 3));
@@ -328,6 +325,14 @@ function renderGauge(d, ds) {
   $("g-hi").textContent = `topo ${px(d.hi)}`;
   const nb = d.orders.filter((o) => o.side === "buy").length;
   info.textContent = `${d.n} intervalos de ${d.step_pct.toFixed(2)}% · ~${usd(d.per)} por ordem · ${d.orders.length} ordens abertas (${nb} de compra, ${d.orders.length - nb} de venda)`;
+}
+
+// card de resultado: a % ganha no período é o número principal; o valor em dólares fica embaixo
+function setPnl(v, pct) {
+  const e = $("c-pnl");
+  e.textContent = `${sgn(pct || 0)}%`;
+  e.className = "val " + (v >= 0 ? "pos" : "neg");
+  $("c-pnl-sub").textContent = `${v >= 0 ? "+" : "-"}${usd(Math.abs(v))}`;
 }
 
 // ---------------------------------------------------------------- velas (candlestick)
@@ -1004,8 +1009,9 @@ function renderWallet(box) {
     el("div", { class: "cards" },
       el("div", { class: "card" }, el("div", { class: "lbl", text: "Patrimônio total (valendo agora)" }), el("div", { class: "val", text: usd(w.equity) }),
         el("div", { class: "sub", text: `capital em uso ${usd(w.capital)}` })),
-      el("div", { class: "card" }, el("div", { class: "lbl", text: "Resultado total" }), el("div", { class: "val " + cls(pnl), text: sgn(pnl) }),
-        el("div", { class: "sub", text: w.capital ? ((pnl / w.capital) * 100).toFixed(2) + "%" : "" })),
+      el("div", { class: "card hero" }, el("div", { class: "lbl", text: "Resultado total no período" }),
+        el("div", { class: "val " + cls(pnl), text: `${sgn(w.capital ? (pnl / w.capital) * 100 : 0)}%` }),
+        el("div", { class: "sub", text: `${pnl >= 0 ? "+" : "-"}${usd(Math.abs(pnl))}` })),
       el("div", { class: "card" }, el("div", { class: "lbl", text: "Capital configurado" }), el("div", { class: "val", text: usd(w.total_configured) }),
         el("div", { class: "sub", text: `alocado ${usd(w.allocated)} · livre ${usd(free)}` }))),
     w.capital > w.total_configured + 0.5 ? el("div", { class: "warnbox", text: `Atenção: o capital em uso (${usd(w.capital)}) passa do configurado (${usd(w.total_configured)}). Isso acontece quando um estado antigo é retomado com capital maior que o alocado à moeda. Atualize o robô e reinicie: ele reduz cada moeda ao valor alocado.` }) : document.createDocumentFragment(),
@@ -1210,7 +1216,7 @@ const INFO = {
   "btn:reset": "Depois de uma parada (stop manual ou perda máxima), tira o bloqueio para o robô poder operar de novo. Só com o serviço parado e sem ordens abertas. Se a parada foi por perda máxima, o capital de referência passa a ser o patrimônio atual.",
   "btn:stop_service": "Desliga o processo do robô na hora, sem cancelar ordens nem vender nada. No modo real, as ordens abertas continuam na corretora.",
   "c-equity": "Valor total desta moeda agora: dólares livres + a moeda que o robô tem em carteira, no preço atual.",
-  "c-pnl": "Patrimônio menos o capital inicial da moeda. Verde = ganho, vermelho = perda, em valor e em %. Inclui a variação de preço da moeda em carteira.",
+  "c-pnl": "Ganho ou perda em % desde o início desta execução: patrimônio menos o capital inicial, dividido pelo capital inicial. Verde = ganho, vermelho = perda. O valor em dólares aparece embaixo. Inclui a variação de preço da moeda em carteira.",
   "c-grid": "Soma do ganho de cada ciclo completo (comprou num nível e vendeu no de cima), já descontadas as taxas. Não inclui a variação do preço da moeda em carteira. Abaixo: ciclos completos, quantas vezes o grid foi montado e quantos stop-loss ocorreram.",
   "c-fees": "Total pago em taxas da corretora (0,1% por ordem; menos se pagar em BNB). A porcentagem mostra quanto do ganho bruto dos ciclos foi para taxas.",
   "c-dd": "Quanto o patrimônio caiu abaixo do capital inicial. Se chegar ao limite de parada, o robô vende tudo e para sozinho.",
